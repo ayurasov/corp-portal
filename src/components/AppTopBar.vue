@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 
 import AppIcon from './common/AppIcon.vue'
 import ChangePasswordModal from './ChangePasswordModal.vue'
+import NotificationBell from './NotificationBell.vue'
 import { API_MODE } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
@@ -73,6 +74,7 @@ async function logout() {
     <div v-if="API_MODE === 'mock'" class="mode-badge">mock-режим</div>
 
     <div class="topbar-actions">
+      <NotificationBell />
       <div v-click-outside="() => (menuOpen = false)" style="position: relative">
         <div class="current-user" role="button" tabindex="0" @click="menuOpen = !menuOpen" @keydown.enter="menuOpen = !menuOpen">
           <span class="current-user-name">{{ getShortName(auth.user?.displayName) }}</span>

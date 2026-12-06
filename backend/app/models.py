@@ -54,6 +54,30 @@ class AuditEvent(db.Model):
     details = db.Column(JSON)
 
 
+class Notification(db.Model):
+    """Уведомление пользователя (паттерн todo-planner)."""
+
+    __tablename__ = "notifications"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, nullable=False, index=True)
+    type = db.Column(db.String(48), nullable=False)
+    title = db.Column(db.String(200), nullable=False)
+    body = db.Column(db.Text, default="")
+    read = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+
+class NotificationSettings(db.Model):
+    """Per-user настройки типов уведомлений (JSON)."""
+
+    __tablename__ = "notification_settings"
+
+    user_id = db.Column(db.Integer, primary_key=True)
+    settings = db.Column(JSON, nullable=False, default=dict)
+    last_birthday_digest = db.Column(db.Date)
+
+
 class CalendarEvent(db.Model):
     """Корпоративное событие календаря."""
 

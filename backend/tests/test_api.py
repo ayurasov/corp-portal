@@ -289,6 +289,42 @@ def test_correspondence_journal(client):
     assert client.delete(f"/api/correspondence/{rid}").status_code == 204
 
 
+def test_notifications_flow(client):
+    # новое извещение → уведомление активным пользователям
+    _login(client)
+    client.post("/api/announcements", json={"title": "Уведомляем всех", "body": "тест"})
+
+    res = client.get("/api/notifications")
+    data = res.get_json()
+    assert any(n["title"] == "Уведомляем всех" and n["type"] == "news.published"
+               for n in data["items"])
+    unread_before = data["unread"]
+    assert unread_before >= 1
+
+    # день рождения: демо-сотрудник со сдвинутой датой
+    from app.models import Employee
+    import datetime as dt
+    with client.application.app_context():
+        emp = Employee.query.first()
+        emp.birth_date = dt.date.today()
+        _db.session.commit()
+
+    _login(client, "demo", "demo123")
+    res = client.get("/api/notifications")
+    assert any(n["type"] == "birthday.reminder" for n in res.get_json()["items"])
+
+    # настройки: отключаем дни рождения
+    res = client.get("/api/notifications/settings")
+    assert res.get_json()["catalogue"]
+    res = client.put("/api/notifications/settings", json={"birthday.reminder": False})
+    assert res.status_code == 200
+
+    # прочтение
+    res = client.post("/api/notifications/mark-all-read")
+    assert res.status_code == 204
+    assert client.get("/api/notifications").get_json()["unread"] == 0
+
+
 def test_photo_requires_auth_and_known_employee(client):
     res = client.get("/api/photos/1.jpg")
     assert res.status_code == 401

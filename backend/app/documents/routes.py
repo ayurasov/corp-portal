@@ -8,7 +8,7 @@ from app.auth.security import admin_required, login_required
 from app.documents import documents_bp
 from app.extensions import db
 from app.models import DocumentFile, User
-from app.services import audit, document_service
+from app.services import audit, document_service, notification_service
 
 
 def _current_login():
@@ -123,6 +123,8 @@ def upload():
         )
         db.session.commit()
         audit.log("documents.uploaded", "document", d.id, details={"file": d.file_name})
+        notification_service.notify_all("document.published", f"Новый документ: {d.title}",
+                                        f"Категория: {d.category or '—'}")
         return jsonify(_payload(d)), 201
     except document_service.DocumentStorageError as e:
         db.session.rollback()
