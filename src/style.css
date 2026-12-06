@@ -351,3 +351,6 @@ html[data-theme='dark'] select { background-color: var(--color-surface); }
 @media (prefers-reduced-motion: reduce) {
   .sidebar, .mobile-nav-backdrop, .fade-enter-active, .fade-leave-active { transition: none !important; }
 }
+
+.nav-badge { margin-left: auto; font-size: 10px; padding: 1px 6px; }
+.nav-item.collapsed .nav-badge { display: none; }

@@ -1,6 +1,6 @@
 <script setup>
 /** Структура компании: отделы и должности. */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
 import ConfirmModal from '../common/ConfirmModal.vue'
@@ -15,14 +15,17 @@ const toast = useToastStore()
 
 const tab = ref('departments')
 const deptModal = ref(false)
-const deptForm = ref({ id: null, name: '', description: '' })
+const deptForm = ref({ id: null, name: '', description: '', parentId: null })
 const deleteTarget = ref(null)
 const newPosition = ref('')
 
 onMounted(() => portal.fetchDirectories())
 
+const parentCandidates = computed(() =>
+  portal.directories.departments.filter((d) => d.id !== deptForm.value.id))
+
 function openDept(d = null) {
-  deptForm.value = d ? { ...d } : { id: null, name: '', description: '' }
+  deptForm.value = d ? { ...d, parentId: d.parentId ?? null } : { id: null, name: '', description: '', parentId: null }
   deptModal.value = true
 }
 
@@ -122,6 +125,13 @@ async function confirmDelete() {
       <div class="field">
         <label for="d-name">Название</label>
         <input id="d-name" v-model="deptForm.name" class="input" type="text" maxlength="160" autofocus>
+      </div>
+      <div class="field">
+        <label for="d-parent">Входит в (уровень выше)</label>
+        <select id="d-parent" v-model="deptForm.parentId" class="input">
+          <option :value="null">— верхний уровень —</option>
+          <option v-for="d in parentCandidates" :key="d.id" :value="d.id">{{ d.name }}</option>
+        </select>
       </div>
       <div class="field">
         <label for="d-desc">Описание</label>

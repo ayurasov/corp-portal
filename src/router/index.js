@@ -61,6 +61,24 @@ const routes = [
     meta: { title: 'Продукты' },
   },
   {
+    path: '/guide',
+    name: 'guide',
+    component: () => import('../views/GuideView.vue'),
+    meta: { title: 'Руководство' },
+  },
+  {
+    path: '/whats-new',
+    name: 'whats-new',
+    component: () => import('../views/WhatsNewView.vue'),
+    meta: { title: 'Что нового' },
+  },
+  {
+    path: '/structure',
+    name: 'structure',
+    component: () => import('../views/StructureView.vue'),
+    meta: { title: 'Структура компании' },
+  },
+  {
     path: '/analytics',
     name: 'analytics',
     component: () => import('../views/DashboardView.vue'),

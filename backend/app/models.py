@@ -150,8 +150,12 @@ class Department(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(160), nullable=False, unique=True)
     description = db.Column(db.Text, default="")
+    parent_id = db.Column(db.Integer, db.ForeignKey("departments.id"))
 
     employees = db.relationship("Employee", back_populates="department")
+    children = db.relationship("Department", back_populates="parent",
+                               cascade="all, delete-orphan")
+    parent = db.relationship("Department", back_populates="children", remote_side=[id])
 
 
 class Position(db.Model):

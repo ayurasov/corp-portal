@@ -3,11 +3,19 @@ import { useRoute } from 'vue-router'
 
 import AppIcon from './common/AppIcon.vue'
 import { useAuthStore } from '../stores/authStore'
+import { useAppDataStore } from '../stores/appData'
 import { useUiStore } from '../stores/uiStore'
 import { getInitials, getAvatarColor } from '../utils/avatar'
 
 const auth = useAuthStore()
 const ui = useUiStore()
+const appData = useAppDataStore()
+
+/** Бейдж «новое»: есть невиданная версия релиза */
+const hasNewRelease = computed(() => {
+  const latest = appData.latestRelease
+  return Boolean(latest) && localStorage.getItem('cp.seenRelease') !== latest
+})
 const route = useRoute()
 
 const sections = [
@@ -16,6 +24,7 @@ const sections = [
     items: [
       { name: 'home', label: 'Главная', icon: 'home' },
       { name: 'employees', label: 'Сотрудники', icon: 'users' },
+      { name: 'structure', label: 'Структура', icon: 'building' },
       { name: 'announcements', label: 'Извещения', icon: 'newspaper' },
       { name: 'documents', label: 'Документы', icon: 'folder' },
       { name: 'correspondence', label: 'Корреспонденция', icon: 'send' },
@@ -24,6 +33,8 @@ const sections = [
       { name: 'duties', label: 'Обязанности', icon: 'list' },
       { name: 'products', label: 'Продукты', icon: 'layers' },
       { name: 'analytics', label: 'Аналитика', icon: 'grid' },
+      { name: 'guide', label: 'Руководство', icon: 'clipboard' },
+      { name: 'whats-new', label: 'Что нового', icon: 'history', badge: 'new' },
     ],
   },
 ]
@@ -54,6 +65,7 @@ const adminItems = [
         >
           <AppIcon :name="item.icon" :size="17" />
           <span class="nav-label">{{ item.label }}</span>
+          <span v-if="item.badge === 'new' && hasNewRelease" class="tag nav-badge">новое</span>
         </RouterLink>
       </template>
       <template v-if="auth.isAdmin">

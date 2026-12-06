@@ -54,6 +54,14 @@ const mockRepo = {
     await delay()
     return { message: 'setup_completed' }
   },
+  async releases() {
+    await delay()
+    return { items: [], latest: null }
+  },
+  async structure() {
+    await delay()
+    return { items: [], positions: 0 }
+  },
   async dashboard() {
     await delay()
     const byDepartment = {}
@@ -189,6 +197,8 @@ const httpRepo = {
   updateEmployee: (id, payload) => http.patch(`/employees/${id}`, payload),
   deleteEmployee: (id) => http.delete(`/employees/${id}`),
   dashboard: () => http.get('/dashboard'),
+  structure: () => http.get('/structure'),
+  releases: () => http.get('/releases'),
   setupStatus: () => http.get('/setup/status'),
   runSetup: (payload) => http.post('/setup/wizard', payload),
   policies: (params) => http.get('/policies', params),

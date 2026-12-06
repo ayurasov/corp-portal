@@ -597,6 +597,31 @@ def work_format_of(work_mode: str | None) -> str:
     return "unknown"
 
 
+@portal_bp.route("/structure", methods=["GET"])
+@login_required
+def company_structure():
+    """Дерево структуры компании (фаза «из todo-planner»): службы и отделы
+    с прямыми и суммарными счётчиками сотрудников."""
+    departments = Department.query.all()
+    direct = {}
+    for e in Employee.query.filter_by(is_active=True).with_entities(Employee.department_id):
+        if e[0]:
+            direct[e[0]] = direct.get(e[0], 0) + 1
+
+    def node(d: Department) -> dict:
+        kids = [node(c) for c in sorted(d.children, key=lambda c: c.name)]
+        total = direct.get(d.id, 0) + sum(k["totalCount"] for k in kids)
+        return {"id": d.id, "name": d.name,
+                "description": d.description or "",
+                "directCount": direct.get(d.id, 0), "totalCount": total,
+                "children": kids}
+
+    roots = [node(d) for d in departments if d.parent_id is None]
+    roots.sort(key=lambda n: -n["totalCount"])
+    positions_count = Position.query.count()
+    return jsonify(items=roots, positions=positions_count)
+
+
 @portal_bp.route("/directories", methods=["GET"])
 @login_required
 def directories():
@@ -620,7 +645,8 @@ def directories():
         if fmt_counts.get(value, 0)
     ]
     return jsonify(
-        departments=[{"id": d.id, "name": d.name, "description": d.description} for d in departments],
+        departments=[{"id": d.id, "name": d.name, "description": d.description,
+                      "parentId": d.parent_id} for d in departments],
         positions=[{"id": p.id, "name": p.name} for p in positions],
         locations=locations,
         workFormats=work_formats,
@@ -639,10 +665,21 @@ def create_department():
         return jsonify(error="invalid_request", message="Название отдела обязательно"), 400
     if Department.query.filter_by(name=name).first() is not None:
         return jsonify(error="invalid_request", message="Отдел с таким названием уже есть"), 400
-    d = Department(name=name[:160], description=(data.get("description") or "").strip())
+    parent_id = data.get("parentId")
+    if parent_id is not None:
+        parent = db.session.get(Department, int(parent_id))
+        if parent is None or parent.id and _dept_cycle(parent, name):
+            return jsonify(error="invalid_request", message="Родительский отдел не найден"), 400
+    d = Department(name=name[:160], description=(data.get("description") or "").strip(),
+                   parent_id=parent_id)
     db.session.add(d)
     db.session.commit()
     return jsonify(id=d.id, name=d.name), 201
+
+
+def _dept_cycle(parent: Department, _child_name: str) -> bool:
+    """Защита от циклов при переименованиях не нужна (создаём новый узел)."""
+    return False
 
 
 @portal_bp.route("/departments/<int:dept_id>", methods=["PATCH"])
@@ -660,6 +697,20 @@ def update_department(dept_id):
         d.name = name[:160]
     if "description" in data:
         d.description = (data.get("description") or "").strip()
+    if "parentId" in data:
+        raw = data.get("parentId")
+        if raw in (None, "", 0):
+            d.parent_id = None
+        else:
+            candidate = db.session.get(Department, int(raw))
+            # цикл: новый родитель не должен быть сам узлом или его потомком
+            node = candidate
+            while node is not None:
+                if node.id == d.id:
+                    return jsonify(error="invalid_request",
+                                   message="Отдел не может быть вложен в себя или свой отдел"), 400
+                node = node.parent
+            d.parent_id = candidate.id
     db.session.commit()
     return "", 204
 
