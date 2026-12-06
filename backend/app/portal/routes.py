@@ -1,0 +1,146 @@
+"""Данные портала: извещения, сотрудники, реестры, справочники."""
+
+from flask import jsonify, request
+
+from app.auth.security import login_required
+from app.extensions import db
+from app.models import Announcement, Department, Duty, Employee, PolicyDocument, Position
+from app.portal import portal_bp
+
+
+def _employee_payload(e: Employee) -> dict:
+    return {
+        "id": e.id,
+        "fullName": e.full_name,
+        "department": e.department.name if e.department else None,
+        "position": e.position.name if e.position else None,
+        "email": e.email,
+        "phoneExt": e.phone_ext,
+        "workMode": e.work_mode,
+        "location": e.location,
+        "photoUrl": e.photo_url,
+    }
+
+
+def _policy_payload(p: PolicyDocument) -> dict:
+    return {
+        "id": p.id,
+        "number": p.number,
+        "docType": p.doc_type,
+        "section": p.section,
+        "title": p.title,
+        "description": p.description,
+        "actionStatus": p.action_status,
+        "approvalStatus": p.approval_status,
+        "focusGroups": [g for g in p.focus_groups.split(";") if g],
+        "responsible": p.responsible,
+        "version": p.version,
+        "updatedAt": p.updated_at.isoformat() if p.updated_at else None,
+    }
+
+
+def _duty_payload(d: Duty) -> dict:
+    return {
+        "id": d.id,
+        "title": d.title,
+        "department": d.department_name,
+        "responsiblePosition": d.responsible_position,
+        "status": d.status,
+        "version": d.version,
+        "description": d.description,
+    }
+
+
+@portal_bp.route("/announcements", methods=["GET"])
+@login_required
+def list_announcements():
+    limit = min(int(request.args.get("limit", 20) or 20), 100)
+    items = Announcement.query.order_by(Announcement.published_at.desc()).limit(limit).all()
+    return jsonify(
+        items=[
+            {
+                "id": a.id,
+                "title": a.title,
+                "body": a.body,
+                "isImportant": a.is_important,
+                "authorName": a.author_name,
+                "publishedAt": a.published_at.isoformat(),
+            }
+            for a in items
+        ]
+    )
+
+
+@portal_bp.route("/employees", methods=["GET"])
+@login_required
+def list_employees():
+    q = (request.args.get("q") or "").strip()
+    department = (request.args.get("department") or "").strip()
+    query = Employee.query.filter_by(is_active=True)
+    if q:
+        like = f"%{q}%"
+        query = query.filter(Employee.full_name.ilike(like))
+    if department:
+        query = query.join(Department).filter(Department.name == department)
+    items = query.order_by(Employee.full_name).all()
+    return jsonify(items=[_employee_payload(e) for e in items])
+
+
+@portal_bp.route("/employees/<int:employee_id>", methods=["GET"])
+@login_required
+def get_employee(employee_id):
+    e = db.session.get(Employee, employee_id)
+    if e is None:
+        return jsonify(error="not_found", message="Сотрудник не найден"), 404
+    return jsonify(_employee_payload(e))
+
+
+@portal_bp.route("/policies", methods=["GET"])
+@login_required
+def list_policies():
+    query = PolicyDocument.query
+    action = (request.args.get("actionStatus") or "").strip()
+    doc_type = (request.args.get("docType") or "").strip()
+    q = (request.args.get("q") or "").strip()
+    if action:
+        query = query.filter_by(action_status=action)
+    if doc_type:
+        query = query.filter_by(doc_type=doc_type)
+    if q:
+        query = query.filter(PolicyDocument.title.ilike(f"%{q}%"))
+    items = query.order_by(PolicyDocument.title).all()
+    return jsonify(items=[_policy_payload(p) for p in items])
+
+
+@portal_bp.route("/policies/<int:policy_id>", methods=["GET"])
+@login_required
+def get_policy(policy_id):
+    p = db.session.get(PolicyDocument, policy_id)
+    if p is None:
+        return jsonify(error="not_found", message="Положение не найдено"), 404
+    return jsonify(_policy_payload(p))
+
+
+@portal_bp.route("/duties", methods=["GET"])
+@login_required
+def list_duties():
+    query = Duty.query
+    department = (request.args.get("department") or "").strip()
+    q = (request.args.get("q") or "").strip()
+    if department:
+        query = query.filter_by(department_name=department)
+    if q:
+        query = query.filter(Duty.title.ilike(f"%{q}%"))
+    items = query.order_by(Duty.title).all()
+    return jsonify(items=[_duty_payload(d) for d in items])
+
+
+@portal_bp.route("/directories", methods=["GET"])
+@login_required
+def directories():
+    departments = Department.query.order_by(Department.name).all()
+    positions = Position.query.order_by(Position.name).all()
+    return jsonify(
+        departments=[{"id": d.id, "name": d.name, "description": d.description} for d in departments],
+        positions=[{"id": p.id, "name": p.name} for p in positions],
+    )

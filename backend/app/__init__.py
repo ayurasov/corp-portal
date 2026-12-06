@@ -1,0 +1,54 @@
+"""Фабрика приложения corp-portal (подход todo-planner)."""
+
+import os
+
+from flask import Flask, jsonify
+
+from app.config import Config
+
+
+def create_app(config_object=Config) -> Flask:
+    app = Flask(__name__)
+    app.config.from_object(config_object)
+
+    os.makedirs(app.config["SESSION_FILE_DIR"], exist_ok=True)
+
+    from app import models  # noqa: F401
+    from app.extensions import csrf, db, limiter, session_ext
+
+    db.init_app(app)
+    session_ext.init_app(app)
+    csrf.init_app(app)
+    limiter.init_app(app)
+
+    _register_blueprints(app)
+    _register_error_handlers(app)
+
+    with app.app_context():
+        db.create_all()
+        from app.seed import seed_if_empty
+
+        seed_if_empty()
+
+    return app
+
+
+def _register_blueprints(app: Flask) -> None:
+    from app.auth import auth_bp
+    from app.portal import portal_bp
+
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(portal_bp)
+
+
+def _register_error_handlers(app: Flask) -> None:
+    from flask_wtf.csrf import CSRFError
+
+    # Стабильный формат ошибки {"error": <code>, "message": <text>} — как в todo-planner
+    @app.errorhandler(404)
+    def not_found(_e):
+        return jsonify(error="not_found", message="Ресурс не найден"), 404
+
+    @app.errorhandler(CSRFError)
+    def csrf_error(_e):
+        return jsonify(error="csrf_error", message="Недействительный CSRF-токен"), 400

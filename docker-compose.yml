@@ -1,0 +1,47 @@
+# Локальный стенд corp-portal рядом с todo-planner:
+# frontend (nginx) :4090 -> backend (gunicorn) -> postgres.
+# Dev-режим без docker: backend `python wsgi.py` (5001, SQLite), фронт `npm run dev` (5174).
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-corp_portal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-corp_portal}
+      POSTGRES_DB: ${POSTGRES_DB:-corp_portal}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-corp_portal}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://corp_portal:corp_portal@db:5432/corp_portal}
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      SESSION_TYPE: filesystem
+      SESSION_COOKIE_SECURE: "false"
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4090:80"
+    depends_on:
+      - backend
+
+volumes:
+  db_data:

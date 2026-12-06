@@ -1,0 +1,73 @@
+/**
+ * Единый HTTP-клиент corp-portal (паттерн todo-planner):
+ * сессионные cookie (credentials: include), CSRF-заголовок X-CSRF-Token,
+ * единая обработка 401/403 с форматом {"error": code, "message": text}.
+ */
+
+import { buildApiUrl, resolveApiBaseUrl } from '../../config/apiBaseUrl'
+
+const BASE_URL = resolveApiBaseUrl()
+
+export class ApiError extends Error {
+  constructor(message, status, payload) {
+    super(message)
+    this.status = status
+    this.payload = payload
+  }
+}
+
+export class AuthRequiredError extends ApiError {}
+export class PermissionDeniedError extends ApiError {}
+
+let csrfToken = null
+
+export function setCsrfToken(token) {
+  csrfToken = token
+}
+
+async function request(path, { method = 'GET', body, params } = {}) {
+  const url = new URL(buildApiUrl(BASE_URL, path), window.location.origin)
+  if (params) {
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) url.searchParams.set(k, v)
+    })
+  }
+  const headers = { 'Content-Type': 'application/json' }
+  if (csrfToken && method !== 'GET') headers['X-CSRF-Token'] = csrfToken
+
+  const res = await fetch(url.toString(), {
+    method,
+    headers,
+    credentials: 'include',
+    body: body ? JSON.stringify(body) : undefined,
+  })
+
+  const payload = await safeJson(res)
+  if (res.status === 401) {
+    if (!path.startsWith('/auth/') && !window.location.pathname.startsWith('/login')) {
+      window.location.assign('/login?session=expired')
+    }
+    throw new AuthRequiredError('Требуется авторизация', 401, payload)
+  }
+  if (res.status === 403) {
+    throw new PermissionDeniedError('Недостаточно прав для этого действия', 403, payload)
+  }
+  if (!res.ok) {
+    throw new ApiError(payload?.message || `HTTP ${res.status}`, res.status, payload)
+  }
+  if (res.status === 204) return null
+  return payload
+}
+
+async function safeJson(res) {
+  try {
+    return await res.json()
+  } catch {
+    return null
+  }
+}
+
+export const http = {
+  get: (path, params) => request(path, { params }),
+  post: (path, body) => request(path, { method: 'POST', body }),
+}
