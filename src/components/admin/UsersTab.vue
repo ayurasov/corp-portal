@@ -27,6 +27,7 @@ const CAP_LABELS = {
   'settings.manage': 'Настройки',
   'news.manage': 'Извещения',
   'documents.manage': 'Документы',
+  'correspondence.manage': 'Корреспонденция',
   'integrations.manage': 'Интеграции',
 }
 

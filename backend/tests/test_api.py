@@ -266,6 +266,29 @@ def test_ldap_config_from_env():
     assert cfg.user_filter  # фильтр по умолчанию задан
 
 
+def test_correspondence_journal(client):
+    _login(client, "demo", "demo123")
+    assert client.post("/api/correspondence", json={}).status_code == 403
+
+    _login(client)
+    res = client.post("/api/correspondence", json={
+        "direction": "incoming", "regNumber": "500",
+        "regDate": "2026-12-06", "correspondent": "ООИ Тест",
+        "subject": "Проверка журнала", "docNumber": "Т-1",
+    })
+    assert res.status_code == 201
+    rid = res.get_json()["id"]
+
+    res = client.get("/api/correspondence", query_string={"direction": "incoming", "q": "ООИ"})
+    items = res.get_json()["items"]
+    assert any(i["id"] == rid for i in items)
+
+    res = client.get("/api/correspondence/next-number", query_string={"direction": "incoming"})
+    assert res.get_json()["nextNumber"] == "501"
+
+    assert client.delete(f"/api/correspondence/{rid}").status_code == 204
+
+
 def test_photo_requires_auth_and_known_employee(client):
     res = client.get("/api/photos/1.jpg")
     assert res.status_code == 401

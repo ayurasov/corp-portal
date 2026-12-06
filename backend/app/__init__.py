@@ -51,6 +51,7 @@ def bootstrap_database(app: Flask) -> None:
 
 def _register_blueprints(app: Flask) -> None:
     from app.auth import auth_bp
+    from app.correspondence import correspondence_bp
     from app.documents import documents_bp
     from app.integrations import integrations_bp
     from app.portal import portal_bp
@@ -63,6 +64,7 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(settings_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(integrations_bp)
+    app.register_blueprint(correspondence_bp)
 
 
 def _register_error_handlers(app: Flask) -> None:

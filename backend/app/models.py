@@ -54,6 +54,32 @@ class AuditEvent(db.Model):
     details = db.Column(JSON)
 
 
+class CorrespondenceRecord(db.Model):
+    """Журнал регистрации корреспонденции (входящая/исходящая).
+
+    Схема — списки List56/List60 старого портала: рег. № и дата, корреспондент,
+    тема/содержание, исх. № и дата документа, способ, ответственный/исполнитель.
+    """
+
+    __tablename__ = "correspondence_records"
+
+    id = db.Column(db.Integer, primary_key=True)
+    direction = db.Column(db.String(16), nullable=False, index=True)  # incoming | outgoing
+    reg_number = db.Column(db.String(32), nullable=False)
+    reg_date = db.Column(db.Date, nullable=False, index=True)
+    correspondent = db.Column(db.String(250), nullable=False)         # организация-контрагент
+    counterparty_person = db.Column(db.String(250))                   # получатель (исх.) / автор (вх.)
+    subject = db.Column(db.String(500))                               # тема / содержание
+    doc_number = db.Column(db.String(64))                             # исх. № письма
+    doc_date = db.Column(db.Date)
+    delivery_method = db.Column(db.String(48))                        # электронно / почта
+    responsible = db.Column(db.String(160))
+    executor = db.Column(db.String(160))
+    phone = db.Column(db.String(48))
+    created_by = db.Column(db.String(80))
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+
 class IntegrationKey(db.Model):
     """Ключ интеграции для продуктов линейки (ADR-0058 todo-planner).
 

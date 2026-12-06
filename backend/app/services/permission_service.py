@@ -9,11 +9,12 @@ from app.extensions import db
 from app.models import User
 
 CAPABILITIES = (
-    "org.manage",        # структура: отделы, должности
-    "users.manage",      # учётные записи
-    "settings.manage",   # настройки приложения
-    "news.manage",       # извещения
-    "documents.manage",  # загрузка/удаление документов
+    "org.manage",             # структура: отделы, должности
+    "users.manage",           # учётные записи
+    "settings.manage",        # настройки приложения
+    "news.manage",            # извещения
+    "documents.manage",       # загрузка/удаление документов
+    "correspondence.manage",  # журнал корреспонденции
     "integrations.manage",
 )
 
@@ -23,6 +24,7 @@ CAPABILITY_LABELS = {
     "settings.manage": "Настройки",
     "news.manage": "Извещения",
     "documents.manage": "Документы",
+    "correspondence.manage": "Корреспонденция",
     "integrations.manage": "Интеграции",
 }
 
