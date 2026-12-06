@@ -40,6 +40,12 @@ const routes = [
     component: () => import('../views/AnnouncementsView.vue'),
     meta: { title: 'Извещения' },
   },
+  {
+    path: '/admin',
+    name: 'admin',
+    component: () => import('../views/AdminView.vue'),
+    meta: { title: 'Администрирование', requiresAdmin: true },
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 
@@ -55,6 +61,7 @@ router.beforeEach(async (to) => {
     return { name: 'login', query: to.fullPath !== '/' ? { redirect: to.fullPath } : {} }
   }
   if (to.name === 'login' && auth.isAuthenticated) return { name: 'home' }
+  if (to.meta.requiresAdmin && !auth.isAdmin) return { name: 'home' }
   document.title = to.meta.title ? `${to.meta.title} — Корпоративный портал` : 'Корпоративный портал'
 })
 

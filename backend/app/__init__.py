@@ -40,10 +40,14 @@ def _register_blueprints(app: Flask) -> None:
     from app.auth import auth_bp
     from app.documents import documents_bp
     from app.portal import portal_bp
+    from app.settings import settings_bp
+    from app.users import users_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(portal_bp)
     app.register_blueprint(documents_bp)
+    app.register_blueprint(settings_bp)
+    app.register_blueprint(users_bp)
 
 
 def _register_error_handlers(app: Flask) -> None:

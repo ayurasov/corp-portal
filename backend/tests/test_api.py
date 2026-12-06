@@ -101,6 +101,67 @@ def test_announcements(client):
     assert items[0]["isImportant"] is True
 
 
+def test_settings_public_and_acl(client):
+    res = client.get("/api/settings/public")
+    assert res.status_code == 200
+    assert res.get_json()["orgName"] == "Компания"
+
+    _login(client, "demo", "demo123")
+    res = client.patch("/api/settings", json={"org_name": "X"})
+    assert res.status_code == 403  # demo без settings.manage
+
+    _login(client)
+    res = client.patch("/api/settings", json={"org_name": "Тестовая организация"})
+    assert res.status_code == 200
+    assert client.get("/api/settings/public").get_json()["orgName"] == "Тестовая организация"
+
+    res = client.patch("/api/settings", json={"unknown_key": "1"})
+    assert res.status_code == 400
+
+
+def test_users_admin_crud_and_capabilities(client):
+    _login(client, "demo", "demo123")
+    assert client.get("/api/users").status_code == 403
+
+    _login(client)
+    res = client.get("/api/users")
+    assert res.status_code == 200
+    assert "users.manage" in res.get_json()["capabilities"]
+
+    res = client.post("/api/users", json={
+        "login": "newuser", "displayName": "Новый пользователь",
+        "capabilities": ["news.manage", "invalid.cap"],
+    })
+    assert res.status_code == 201
+    data = res.get_json()
+    assert data["user"]["capabilities"] == ["news.manage"]  # неизвестное отфильтровано
+    assert data["temporaryPassword"]
+    new_id = data["user"]["id"]
+
+    res = client.post(f"/api/users/{new_id}/reset-password")
+    assert res.status_code == 200 and res.get_json()["temporaryPassword"]
+
+    # вход новым пользователем с паролем после сброса
+    res = _login(client, "newuser", res.get_json()["temporaryPassword"])
+    assert res.status_code == 200
+
+    _login(client)
+    assert client.delete(f"/api/users/{new_id}").status_code == 204
+
+
+def test_departments_crud_requires_org_manage(client):
+    _login(client, "demo", "demo123")
+    assert client.post("/api/departments", json={"name": "Тест"}).status_code == 403
+
+    _login(client)
+    res = client.post("/api/departments", json={"name": "Тестовый отдел"})
+    assert res.status_code == 201
+    dept_id = res.get_json()["id"]
+
+    assert client.patch(f"/api/departments/{dept_id}", json={"name": "Переименован"}).status_code == 204
+    assert client.delete(f"/api/departments/{dept_id}").status_code == 204
+
+
 def test_photo_requires_auth_and_known_employee(client):
     res = client.get("/api/photos/1.jpg")
     assert res.status_code == 401

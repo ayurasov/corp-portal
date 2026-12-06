@@ -27,6 +27,7 @@ def _user_payload(user: User) -> dict:
         "displayName": user.display_name,
         "email": user.email,
         "role": user.role,
+        "capabilities": user.capabilities or [],
         "authSource": user.auth_source,
     }
 

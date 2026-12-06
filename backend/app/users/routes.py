@@ -1,0 +1,123 @@
+"""Управление учётными записями (паттерн users/routes из todo-planner)."""
+
+import secrets
+
+from flask import jsonify, request, session
+
+from app.extensions import db
+from app.models import User
+from app.services.permission_service import CAPABILITIES, permission_denied_response, require_capability
+from app.users import users_bp
+
+
+def _payload(u: User) -> dict:
+    return {
+        "id": u.id,
+        "login": u.login,
+        "email": u.email,
+        "displayName": u.display_name,
+        "role": u.role,
+        "capabilities": u.capabilities or [],
+        "employeeId": u.employee_id,
+        "isActive": u.is_active,
+        "authSource": u.auth_source,
+    }
+
+
+def _admin_session() -> bool:
+    uid = session.get("user_id")
+    user = db.session.get(User, uid) if uid else None
+    return user is not None and user.role == "admin"
+
+
+@users_bp.route("", methods=["GET"])
+@require_capability("users.manage")
+def list_users():
+    q = (request.args.get("q") or "").strip()
+    query = User.query
+    if q:
+        like = f"%{q}%"
+        query = query.filter(User.login.ilike(like) | User.display_name.ilike(like))
+    items = query.order_by(User.login).all()
+    return jsonify(items=[_payload(u) for u in items], capabilities=list(CAPABILITIES))
+
+
+@users_bp.route("", methods=["POST"])
+@require_capability("users.manage")
+def create_user():
+    data = request.get_json(silent=True) or {}
+    login = (data.get("login") or "").strip().lower()
+    display_name = (data.get("displayName") or "").strip()
+    if not login or not display_name:
+        return jsonify(error="invalid_request", message="Логин и имя обязательны"), 400
+    if User.query.filter_by(login=login).first() is not None:
+        return jsonify(error="invalid_request", message="Логин уже занят"), 400
+    role = data.get("role") if data.get("role") in ("admin", "user") else "user"
+    if role == "admin" and not _admin_session():
+        return permission_denied_response("Назначать администратора может только администратор")
+    u = User(
+        login=login,
+        email=(data.get("email") or "").strip() or None,
+        display_name=display_name,
+        role=role,
+        capabilities=[c for c in (data.get("capabilities") or []) if c in CAPABILITIES],
+        employee_id=data.get("employeeId") or None,
+    )
+    password = secrets.token_urlsafe(9)
+    u.set_password(password)
+    db.session.add(u)
+    db.session.commit()
+    return jsonify(user=_payload(u), temporaryPassword=password), 201
+
+
+@users_bp.route("/<int:user_id>", methods=["PATCH"])
+@require_capability("users.manage")
+def update_user(user_id):
+    u = db.session.get(User, user_id)
+    if u is None:
+        return jsonify(error="not_found", message="Пользователь не найден"), 404
+    data = request.get_json(silent=True) or {}
+    if "displayName" in data and (data.get("displayName") or "").strip():
+        u.display_name = data["displayName"].strip()
+    if "email" in data:
+        u.email = (data.get("email") or "").strip() or None
+    if "isActive" in data:
+        u.is_active = bool(data.get("isActive"))
+    if "employeeId" in data:
+        u.employee_id = data.get("employeeId") or None
+    if "capabilities" in data:
+        u.capabilities = [c for c in (data.get("capabilities") or []) if c in CAPABILITIES]
+    if "role" in data and data.get("role") in ("admin", "user"):
+        if data["role"] == "admin" and not _admin_session():
+            return permission_denied_response("Назначать администратора может только администратор")
+        u.role = data["role"]
+    db.session.commit()
+    return jsonify(user=_payload(u))
+
+
+@users_bp.route("/<int:user_id>/reset-password", methods=["POST"])
+@require_capability("users.manage")
+def reset_password(user_id):
+    u = db.session.get(User, user_id)
+    if u is None:
+        return jsonify(error="not_found", message="Пользователь не найден"), 404
+    if u.role == "admin" and not _admin_session():
+        return permission_denied_response("Сброс пароля администратора — только администратору")
+    password = secrets.token_urlsafe(9)
+    u.set_password(password)
+    u.auth_source = "local"
+    db.session.commit()
+    return jsonify(temporaryPassword=password)
+
+
+@users_bp.route("/<int:user_id>", methods=["DELETE"])
+@require_capability("users.manage")
+def delete_user(user_id):
+    u = db.session.get(User, user_id)
+    if u is None:
+        return jsonify(error="not_found", message="Пользователь не найден"), 404
+    if u.id == session.get("user_id"):
+        return jsonify(error="invalid_request", message="Нельзя удалить свою учётную запись"), 400
+    db.session.delete(u)
+    db.session.commit()
+    return "", 204

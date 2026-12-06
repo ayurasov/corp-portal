@@ -5,6 +5,7 @@ import os
 from flask import current_app, jsonify, request, send_from_directory
 
 from app.auth.security import admin_required, login_required
+from app.services.permission_service import require_capability
 from app.extensions import db
 from app.models import Announcement, Department, Duty, Employee, PolicyDocument, Position
 from app.portal import portal_bp
@@ -214,3 +215,86 @@ def directories():
         departments=[{"id": d.id, "name": d.name, "description": d.description} for d in departments],
         positions=[{"id": p.id, "name": p.name} for p in positions],
     )
+
+
+# --- Структура компании: CRUD отделов и должностей (org.manage) ---
+
+@portal_bp.route("/departments", methods=["POST"])
+@require_capability("org.manage")
+def create_department():
+
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify(error="invalid_request", message="Название отдела обязательно"), 400
+    if Department.query.filter_by(name=name).first() is not None:
+        return jsonify(error="invalid_request", message="Отдел с таким названием уже есть"), 400
+    d = Department(name=name[:160], description=(data.get("description") or "").strip())
+    db.session.add(d)
+    db.session.commit()
+    return jsonify(id=d.id, name=d.name), 201
+
+
+@portal_bp.route("/departments/<int:dept_id>", methods=["PATCH"])
+@require_capability("org.manage")
+def update_department(dept_id):
+
+    d = db.session.get(Department, dept_id)
+    if d is None:
+        return jsonify(error="not_found", message="Отдел не найден"), 404
+    data = request.get_json(silent=True) or {}
+    if "name" in data:
+        name = (data.get("name") or "").strip()
+        if not name:
+            return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
+        d.name = name[:160]
+    if "description" in data:
+        d.description = (data.get("description") or "").strip()
+    db.session.commit()
+    return "", 204
+
+
+@portal_bp.route("/departments/<int:dept_id>", methods=["DELETE"])
+@require_capability("org.manage")
+def delete_department(dept_id):
+
+    d = db.session.get(Department, dept_id)
+    if d is None:
+        return jsonify(error="not_found", message="Отдел не найден"), 404
+    if d.employees:
+        return jsonify(error="invalid_request",
+                       message=f"В отделе {len(d.employees)} сотрудников — сначала перенесите их"), 400
+    db.session.delete(d)
+    db.session.commit()
+    return "", 204
+
+
+@portal_bp.route("/positions", methods=["POST"])
+@require_capability("org.manage")
+def create_position():
+
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify(error="invalid_request", message="Название должности обязательно"), 400
+    if Position.query.filter_by(name=name).first() is not None:
+        return jsonify(error="invalid_request", message="Такая должность уже есть"), 400
+    p = Position(name=name[:160])
+    db.session.add(p)
+    db.session.commit()
+    return jsonify(id=p.id, name=p.name), 201
+
+
+@portal_bp.route("/positions/<int:pos_id>", methods=["DELETE"])
+@require_capability("org.manage")
+def delete_position(pos_id):
+
+    p = db.session.get(Position, pos_id)
+    if p is None:
+        return jsonify(error="not_found", message="Должность не найдена"), 404
+    if p.employees:
+        return jsonify(error="invalid_request",
+                       message=f"Должность занята {len(p.employees)} сотрудниками"), 400
+    db.session.delete(p)
+    db.session.commit()
+    return "", 204

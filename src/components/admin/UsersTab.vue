@@ -1,0 +1,213 @@
+<script setup>
+/** Управление учётными записями: создание, полномочия, сброс пароля. */
+import { onMounted, ref } from 'vue'
+
+import AppIcon from '../common/AppIcon.vue'
+import ConfirmModal from '../common/ConfirmModal.vue'
+import EmptyState from '../common/EmptyState.vue'
+import ModalBase from '../common/ModalBase.vue'
+import { repo } from '../../repositories'
+import { useToastStore } from '../../stores/toastStore'
+import { getInitials, getAvatarColor } from '../../utils/avatar'
+
+const toast = useToastStore()
+
+const users = ref([])
+const capabilities = ref([])
+const q = ref('')
+const editOpen = ref(false)
+const deleteTarget = ref(null)
+const tempPassword = ref(null)
+const form = ref({})
+const saving = ref(false)
+
+const CAP_LABELS = {
+  'org.manage': 'Структура компании',
+  'users.manage': 'Пользователи',
+  'settings.manage': 'Настройки',
+  'news.manage': 'Извещения',
+  'documents.manage': 'Документы',
+  'integrations.manage': 'Интеграции',
+}
+
+async function load() {
+  const data = await repo.users({ q: q.value || undefined })
+  users.value = data.items
+  capabilities.value = data.capabilities
+}
+onMounted(load)
+
+function openCreate() {
+  form.value = { id: null, login: '', displayName: '', email: '', role: 'user', capabilities: [], employeeId: null }
+  tempPassword.value = null
+  editOpen.value = true
+}
+function openEdit(u) {
+  form.value = { ...u, capabilities: [...(u.capabilities || [])] }
+  tempPassword.value = null
+  editOpen.value = true
+}
+
+async function save() {
+  saving.value = true
+  try {
+    if (form.value.id) {
+      await repo.updateUser(form.value.id, form.value)
+      toast.push('Пользователь обновлён')
+    } else {
+      const data = await repo.createUser(form.value)
+      tempPassword.value = data.temporaryPassword
+      toast.push('Пользователь создан')
+      await load()
+      return
+    }
+    editOpen.value = false
+    await load()
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось сохранить', 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function resetPassword(u) {
+  try {
+    const data = await repo.resetUserPassword(u.id)
+    form.value = { ...u, capabilities: [...(u.capabilities || [])] }
+    tempPassword.value = data.temporaryPassword
+    editOpen.value = true
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось сбросить пароль', 'error')
+  }
+}
+
+async function confirmDelete() {
+  const id = deleteTarget.value.id
+  deleteTarget.value = null
+  try {
+    await repo.deleteUser(id)
+    await load()
+    toast.push('Пользователь удалён')
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось удалить', 'error')
+  }
+}
+
+function toggleCap(cap) {
+  const list = form.value.capabilities
+  const i = list.indexOf(cap)
+  if (i >= 0) list.splice(i, 1)
+  else list.push(cap)
+}
+</script>
+
+<template>
+  <div class="toolbar">
+    <div style="position: relative">
+      <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
+      <input v-model="q" class="input" style="min-width: 240px; padding-left: 30px" type="search" placeholder="Поиск…" @input="load">
+    </div>
+    <button class="btn btn-primary" type="button" style="margin-left: auto" @click="openCreate">
+      <AppIcon name="plus" :size="14" /> Новый пользователь
+    </button>
+  </div>
+
+  <div class="card" style="overflow-x: auto">
+    <EmptyState v-if="!users.length" icon="users" title="Пользователей не найдено" />
+    <table v-else class="grid">
+      <thead>
+        <tr>
+          <th style="width: 44px"></th>
+          <th>Логин</th>
+          <th>Имя</th>
+          <th>Роль</th>
+          <th>Полномочия</th>
+          <th>Статус</th>
+          <th style="width: 130px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="u in users" :key="u.id">
+          <td><div class="avatar avatar-sm" :style="{ background: getAvatarColor(u.displayName) }">{{ getInitials(u.displayName) }}</div></td>
+          <td style="font-weight: 600">{{ u.login }}</td>
+          <td>{{ u.displayName }}</td>
+          <td>
+            <span class="badge" :class="u.role === 'admin' ? 'badge-medium' : 'badge-low'">
+              {{ u.role === 'admin' ? 'Администратор' : 'Пользователь' }}
+            </span>
+          </td>
+          <td>
+            <span v-for="c in u.capabilities" :key="c" class="tag" style="margin: 1px 3px 1px 0">{{ CAP_LABELS[c] || c }}</span>
+            <span v-if="u.role === 'admin'" class="muted" style="font-size: 12px">все</span>
+          </td>
+          <td>
+            <span class="badge" :class="u.isActive ? 'badge-success' : 'badge-urgent'">{{ u.isActive ? 'Активен' : 'Отключён' }}</span>
+          </td>
+          <td style="white-space: nowrap; text-align: right">
+            <button class="btn btn-sm" type="button" title="Редактировать" @click="openEdit(u)"><AppIcon name="edit" :size="13" /></button>
+            <button class="btn btn-sm" type="button" title="Сбросить пароль" @click="resetPassword(u)"><AppIcon name="shield" :size="13" /></button>
+            <button class="btn btn-sm btn-danger" type="button" title="Удалить" @click="deleteTarget = u"><AppIcon name="trash" :size="13" /></button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <ModalBase :title="form.id ? `Пользователь ${form.login}` : 'Новый пользователь'" @close="editOpen = false">
+    <div v-if="tempPassword" class="card card-pad" style="background: #f0faf4; border-color: #bfe5cf; margin-bottom: 16px">
+      <div style="font-weight: 600; margin-bottom: 4px">Временный пароль</div>
+      <div style="font-family: monospace; font-size: 16px; letter-spacing: 0.03em">{{ tempPassword }}</div>
+      <div class="muted" style="font-size: 12px; margin-top: 4px">Передайте пользователю и попросите сменить после входа</div>
+    </div>
+
+    <form @submit.prevent="save">
+      <div v-if="!form.id" class="field">
+        <label for="u-login">Логин</label>
+        <input id="u-login" v-model="form.login" class="input" type="text" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="u-name">Отображаемое имя</label>
+        <input id="u-name" v-model="form.displayName" class="input" type="text">
+      </div>
+      <div class="field">
+        <label for="u-email">Email</label>
+        <input id="u-email" v-model="form.email" class="input" type="email">
+      </div>
+      <div class="field">
+        <label for="u-role">Роль</label>
+        <select id="u-role" v-model="form.role" class="select">
+          <option value="user">Пользователь</option>
+          <option value="admin">Администратор (все полномочия)</option>
+        </select>
+      </div>
+      <div v-if="form.role !== 'admin'" class="field">
+        <label>Полномочия</label>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label v-for="c in capabilities" :key="c" style="display: flex; gap: 8px; align-items: center; font-size: 13px">
+            <input type="checkbox" :checked="form.capabilities.includes(c)" @change="toggleCap(c)">
+            {{ CAP_LABELS[c] || c }}
+          </label>
+        </div>
+      </div>
+      <div v-if="form.id" class="field">
+        <label style="display: flex; gap: 8px; align-items: center; font-size: 13px">
+          <input v-model="form.isActive" type="checkbox"> Учётная запись активна
+        </label>
+      </div>
+      <div style="display: flex; gap: 8px; justify-content: flex-end">
+        <button class="btn" type="button" @click="editOpen = false">Закрыть</button>
+        <button v-if="!tempPassword" class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? 'Сохранение…' : 'Сохранить' }}</button>
+      </div>
+    </form>
+  </ModalBase>
+
+  <ConfirmModal
+    v-if="deleteTarget"
+    title="Удалить пользователя?"
+    :message="`Учётная запись ${deleteTarget.login} будет удалена.`"
+    confirm-text="Удалить"
+    danger
+    @confirm="confirmDelete"
+    @cancel="deleteTarget = null"
+  />
+</template>

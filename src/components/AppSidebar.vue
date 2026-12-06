@@ -23,6 +23,10 @@ const sections = [
     ],
   },
 ]
+
+const adminItems = [
+  { name: 'admin', label: 'Администрирование', icon: 'settings' },
+]
 </script>
 
 <template>
@@ -37,6 +41,21 @@ const sections = [
         <div class="nav-section-title">{{ section.title }}</div>
         <RouterLink
           v-for="item in section.items"
+          :key="item.name"
+          :to="{ name: item.name }"
+          class="nav-item"
+          :class="{ active: route.name === item.name }"
+          :title="item.label"
+          @click="ui.setMobileNavigation(false)"
+        >
+          <AppIcon :name="item.icon" :size="17" />
+          <span class="nav-label">{{ item.label }}</span>
+        </RouterLink>
+      </template>
+      <template v-if="auth.isAdmin">
+        <div class="nav-section-title">Управление</div>
+        <RouterLink
+          v-for="item in adminItems"
           :key="item.name"
           :to="{ name: item.name }"
           class="nav-item"

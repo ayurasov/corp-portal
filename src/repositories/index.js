@@ -93,6 +93,10 @@ const mockRepo = {
   createAnnouncement() {
     return Promise.reject(new Error('В mock-режиме редактирование недоступно'))
   },
+  async settingsPublic() {
+    await delay()
+    return { orgName: 'Компания' }
+  },
 }
 
 const httpRepo = {
@@ -114,6 +118,19 @@ const httpRepo = {
   directories: () => http.get('/directories'),
   documents: (params) => http.get('/documents', params),
   documentCategories: () => http.get('/documents/categories'),
+  settingsPublic: () => http.get('/settings/public'),
+  settings: () => http.get('/settings'),
+  updateSettings: (patch) => http.patch('/settings', patch),
+  users: (params) => http.get('/users', params),
+  createUser: (payload) => http.post('/users', payload),
+  updateUser: (id, payload) => http.patch(`/users/${id}`, payload),
+  resetUserPassword: (id) => http.post(`/users/${id}/reset-password`),
+  deleteUser: (id) => http.delete(`/users/${id}`),
+  createDepartment: (payload) => http.post('/departments', payload),
+  updateDepartment: (id, payload) => http.patch(`/departments/${id}`, payload),
+  deleteDepartment: (id) => http.delete(`/departments/${id}`),
+  createPosition: (payload) => http.post('/positions', payload),
+  deletePosition: (id) => http.delete(`/positions/${id}`),
 }
 
 export const repo = MODE === 'mock' ? mockRepo : httpRepo

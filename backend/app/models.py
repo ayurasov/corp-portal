@@ -11,6 +11,19 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from app.extensions import db
 
+from sqlalchemy.types import JSON
+
+
+class SystemSetting(db.Model):
+    """Настройки приложения key-value (паттерн SystemSettingORM todo-planner)."""
+
+    __tablename__ = "system_settings"
+
+    key = db.Column(db.String(64), primary_key=True)
+    value = db.Column(db.Text)
+    updated_at = db.Column(db.DateTime, nullable=False,
+                           default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow)
+
 
 class Department(db.Model):
     """Отделы компании (на портале: список «Отделы компании (HR)»)."""
@@ -48,6 +61,7 @@ class User(db.Model):
     password_hash = db.Column(db.String(255))
     auth_source = db.Column(db.String(16), nullable=False, default="local")
     role = db.Column(db.String(16), nullable=False, default="user")
+    capabilities = db.Column(JSON, nullable=False, default=list)
     employee_id = db.Column(db.Integer, db.ForeignKey("employees.id"))
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 

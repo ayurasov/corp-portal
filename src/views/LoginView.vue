@@ -1,14 +1,19 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import { ORG_NAME } from '../config/orgName'
 import { useAuthStore } from '../stores/authStore'
+import { useSettingsStore } from '../stores/settingsStore'
 
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
+const settings = useSettingsStore()
+
+onMounted(() => settings.loadPublic())
+const orgLabel = computed(() => settings.orgName || ORG_NAME)
 
 const login = ref('')
 const password = ref('')
@@ -35,7 +40,7 @@ async function submit() {
       <div class="brand-logo" style="display: flex">П</div>
       <div>
         <div class="login-title">Корпоративный портал</div>
-        <div class="login-sub">{{ ORG_NAME }} — вход в систему</div>
+        <div class="login-sub">{{ orgLabel }} — вход в систему</div>
       </div>
     </div>
     <div class="card card-pad">

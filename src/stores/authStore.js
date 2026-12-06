@@ -10,6 +10,13 @@ export const useAuthStore = defineStore('auth', {
   getters: {
     isAuthenticated: (state) => state.user !== null,
     isAdmin: (state) => state.user?.role === 'admin',
+    capabilities: (state) => (state.user?.role === 'admin' ? null : state.user?.capabilities || []),
+  },
+  actions: {
+    can(capability) {
+      if (!this.user) return false
+      return this.user.role === 'admin' || (this.user.capabilities || []).includes(capability)
+    },
   },
   actions: {
     async bootstrap() {
