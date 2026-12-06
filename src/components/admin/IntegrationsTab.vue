@@ -125,7 +125,7 @@ async function reissue(k) {
     </table>
   </div>
 
-  <ModalBase title="Новый ключ интеграции" @close="createOpen = false">
+  <ModalBase v-if="createOpen" title="Новый ключ интеграции" @close="createOpen = false">
     <div v-if="issuedToken" class="card card-pad" style="background: #f0faf4; border-color: #bfe5cf; margin-bottom: 16px">
       <div style="font-weight: 600; margin-bottom: 4px">Ключ выдан — покажите его один раз</div>
       <div style="font-family: monospace; font-size: 14px; word-break: break-all">{{ issuedToken }}</div>

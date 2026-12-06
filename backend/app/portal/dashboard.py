@@ -42,10 +42,18 @@ def dashboard():
         .filter(Employee.is_active.is_(True))
         .group_by(Department.name).all())
 
-    work_modes = dict(
-        db.session.query(Employee.work_mode, db.func.count(Employee.id))
-        .filter(Employee.is_active.is_(True))
-        .group_by(Employee.work_mode).all())
+    # Формат работы сводим к трём видам (UI-ревью): Офис / Гибрид / Удалённо
+    from app.portal.routes import work_format_of
+    work_formats: dict[str, int] = {}
+    for (mode,) in (Employee.query.filter_by(is_active=True)
+                    .with_entities(Employee.work_mode).all()):
+        fmt = work_format_of(mode)
+        work_formats[fmt] = work_formats.get(fmt, 0) + 1
+    work_modes = {
+        {"office": "Офис", "hybrid": "Гибрид", "remote": "Удалённо",
+         "unknown": "Не указан"}[k]: v
+        for k, v in work_formats.items() if v
+    }
 
     locations = dict(
         db.session.query(Employee.location, db.func.count(Employee.id))

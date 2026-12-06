@@ -1,4 +1,6 @@
 <script setup>
+/** Реестр функциональных обязанностей: поиск, фильтр отдела,
+ * раскрываемая строка с полным описанием (UI-ревью: «нельзя посмотреть»). */
 import { onMounted, ref, watch } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
@@ -9,13 +11,19 @@ import { usePortalStore } from '../stores/portalStore'
 const portal = usePortalStore()
 const q = ref('')
 const department = ref('')
+const expanded = ref(null) // id раскрытой строки
 
 onMounted(async () => {
   await Promise.all([portal.fetchDirectories(), portal.fetchDuties()])
 })
 watch([q, department], () => {
   portal.fetchDuties({ q: q.value || undefined, department: department.value || undefined })
+  expanded.value = null
 })
+
+function toggle(id) {
+  expanded.value = expanded.value === id ? null : id
+}
 </script>
 
 <template>
@@ -35,12 +43,14 @@ watch([q, department], () => {
       <option value="">Все отделы</option>
       <option v-for="d in portal.directories.departments" :key="d.id" :value="d.name">{{ d.name }}</option>
     </select>
+    <span class="muted" style="font-size: 12.5px">{{ portal.duties.length }}</span>
   </div>
 
   <div class="card" style="padding: 0; overflow-x: auto">
     <table class="grid">
       <thead>
         <tr>
+          <th style="width: 30px"></th>
           <th>Обязанность</th>
           <th>Отдел</th>
           <th>Ответственный</th>
@@ -49,15 +59,38 @@ watch([q, department], () => {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="d in portal.duties" :key="d.id">
-          <td style="font-weight: 600">{{ d.title }}</td>
-          <td>{{ d.department }}</td>
-          <td>{{ d.responsiblePosition }}</td>
-          <td><StatusBadge :action-status="d.status" /></td>
-          <td class="muted">{{ d.version }}</td>
-        </tr>
+        <template v-for="d in portal.duties" :key="d.id">
+          <tr class="row-click" @click="toggle(d.id)">
+            <td>
+              <AppIcon name="more" :size="12"
+                       :style="{ transform: expanded === d.id ? 'rotate(90deg)' : 'none', transition: 'transform .15s', color: 'var(--color-text-muted)' }" />
+            </td>
+            <td style="font-weight: 600">{{ d.title }}</td>
+            <td>{{ d.department }}</td>
+            <td>{{ d.responsiblePosition }}</td>
+            <td><StatusBadge :action-status="d.status" /></td>
+            <td class="muted">{{ d.version }}</td>
+          </tr>
+          <tr v-if="expanded === d.id">
+            <td></td>
+            <td colspan="5">
+              <div class="duty-detail">
+                <div class="muted" style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 4px">Описание</div>
+                <div class="duty-text">{{ d.description || 'Описание не заполнено' }}</div>
+                <div v-if="d.responsiblePosition" class="muted" style="margin-top: 8px; font-size: 12.5px">
+                  <AppIcon name="user" :size="12" /> Ответственный: {{ d.responsiblePosition }}
+                </div>
+              </div>
+            </td>
+          </tr>
+        </template>
       </tbody>
     </table>
     <EmptyState v-if="!portal.duties.length" icon="list" title="Ничего не найдено" hint="Измените фильтры" />
   </div>
 </template>
+
+<style scoped>
+.duty-detail { padding: 10px 0 14px; }
+.duty-text { white-space: pre-wrap; line-height: 1.55; font-size: 13.5px; max-width: 900px; }
+</style>

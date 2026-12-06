@@ -28,6 +28,7 @@ def _employee_payload(e: Employee) -> dict:
         "workMode": e.work_mode,
         "location": e.location,
         "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None,
+        "workFormat": work_format_of(e.work_mode),
     }
 
 
@@ -139,6 +140,8 @@ def delete_announcement(announcement_id):
 def list_employees():
     q = (request.args.get("q") or "").strip()
     department = (request.args.get("department") or "").strip()
+    location = (request.args.get("location") or "").strip()
+    work_format = (request.args.get("workFormat") or "").strip()
     query = Employee.query.filter_by(is_active=True)
     if q:
         like = f"%{q}%"
@@ -147,6 +150,13 @@ def list_employees():
                                  Employee.phone.ilike(like)))
     if department:
         query = query.join(Department).filter(Department.name == department)
+    if location:
+        query = query.filter(Employee.location == location)
+    if work_format in ("office", "hybrid", "remote"):
+        # «Офис…», «Гибрид…», «Удаленный формат…» — префиксы значений режима
+        prefix = {"office": "Офис", "hybrid": "Гибрид", "remote": "Удален"}[work_format]
+        query = query.filter(or_(Employee.work_mode.ilike(f"{prefix}%"),
+                                 Employee.work_mode.ilike(f"{'Удалён' if work_format == 'remote' else prefix}%")))
     items = query.order_by(Employee.full_name).all()
     return jsonify(items=[_employee_payload(e) for e in items])
 
@@ -384,14 +394,46 @@ def delete_policy(policy_id):
     return "", 204
 
 
+def work_format_of(work_mode: str | None) -> str:
+    """Формат работы из строки режима: «Офис, 9–18» → office, «Гибрид…» → hybrid,
+    «Удаленный формат…» → remote; пусто/неизвестно → unknown."""
+    mode = (work_mode or "").strip().lower().replace("ё", "е")
+    if mode.startswith("офис"):
+        return "office"
+    if mode.startswith("гибрид"):
+        return "hybrid"
+    if mode.startswith("удален"):
+        return "remote"
+    return "unknown"
+
+
 @portal_bp.route("/directories", methods=["GET"])
 @login_required
 def directories():
     departments = Department.query.order_by(Department.name).all()
     positions = Position.query.order_by(Position.name).all()
+    # Фасеты каталога сотрудников: города и форматы работы с счётчиками
+    locations = [loc for (loc,) in (db.session.query(Employee.location)
+                                    .filter(Employee.is_active.is_(True),
+                                            Employee.location.isnot(None),
+                                            Employee.location != "")
+                                    .distinct().order_by(Employee.location).all())]
+    fmt_counts: dict[str, int] = {}
+    for (mode,) in (Employee.query.filter_by(is_active=True)
+                    .with_entities(Employee.work_mode).all()):
+        fmt = work_format_of(mode)
+        fmt_counts[fmt] = fmt_counts.get(fmt, 0) + 1
+    work_formats = [
+        {"value": value, "label": label, "count": fmt_counts.get(value, 0)}
+        for value, label in (("office", "Офис"), ("hybrid", "Гибрид"),
+                             ("remote", "Удалённо"), ("unknown", "Не указан"))
+        if fmt_counts.get(value, 0)
+    ]
     return jsonify(
         departments=[{"id": d.id, "name": d.name, "description": d.description} for d in departments],
         positions=[{"id": p.id, "name": p.name} for p in positions],
+        locations=locations,
+        workFormats=work_formats,
     )
 
 

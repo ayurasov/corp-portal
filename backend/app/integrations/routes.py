@@ -37,6 +37,7 @@ def _product_payload(p: ProductLink) -> dict:
         "icon": p.icon,
         "showOnHome": p.show_on_home,
         "ssoEnabled": p.sso_enabled,
+        "kind": p.kind or "product",
         "sortOrder": p.sort_order,
     }
 
@@ -120,6 +121,7 @@ def create_product():
         icon=(data.get("icon") or "link").strip()[:32],
         show_on_home=bool(data.get("showOnHome", True)),
         sso_enabled=bool(data.get("ssoEnabled", False)),
+        kind="repository" if data.get("kind") == "repository" else "product",
         sort_order=int(data.get("sortOrder") or 100),
     )
     db.session.add(p)
@@ -141,6 +143,8 @@ def update_product(product_id):
         p.show_on_home = bool(data.get("showOnHome"))
     if "ssoEnabled" in data:
         p.sso_enabled = bool(data.get("ssoEnabled"))
+    if data.get("kind") in ("product", "repository"):
+        p.kind = data["kind"]
     if "sortOrder" in data:
         p.sort_order = int(data.get("sortOrder") or 100)
     if p.name is None or not p.name:

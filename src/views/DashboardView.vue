@@ -116,6 +116,12 @@ async function load() {
   }
 }
 
+// высота графика служб подстраивается под число категорий (13 служб — не влезают в 300px)
+const deptChartHeight = () => {
+  const n = data.value ? Object.keys(data.value.people.byDepartment).length : 0
+  return Math.max(240, n * 34 + 40)
+}
+
 const activePolicies = () => {
   if (!data.value) return 0
   return Object.values(data.value.documents)
@@ -180,19 +186,19 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="dashboard-grid">
-        <div class="card chart-card">
+        <div class="card chart-card span-2">
           <div class="chart-title">Сотрудники по службам</div>
-          <div data-chart="dept" class="chart-box chart-tall"></div>
+          <div data-chart="dept" class="chart-box" :style="{ height: deptChartHeight + 'px' }"></div>
         </div>
         <div class="card chart-card">
-          <div class="chart-title">Режимы работы</div>
-          <div data-chart="modes" class="chart-box chart-tall"></div>
+          <div class="chart-title">Формат работы</div>
+          <div data-chart="modes" class="chart-box" style="height: 260px"></div>
         </div>
-        <div class="card chart-card chart-wide">
+        <div class="card chart-card span-3">
           <div class="chart-title">Корреспонденция за 12 месяцев</div>
-          <div data-chart="corr" class="chart-box"></div>
+          <div data-chart="corr" class="chart-box" style="height: 240px"></div>
         </div>
-        <div class="card chart-card">
+        <div class="card chart-card span-3">
           <div class="chart-title">География</div>
           <div v-if="Object.keys(data.people.locations).length" class="location-list">
             <div v-for="(count, city) in data.people.locations" :key="city" class="location-row">
@@ -221,18 +227,19 @@ onBeforeUnmount(() => {
 .kpi-label { font-size: 12px; color: var(--color-text-muted); }
 .dashboard-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
+.span-2 { grid-column: span 2; }
+.span-3 { grid-column: 1 / -1; }
 .chart-card { padding: 14px 16px; min-width: 0; }
-.chart-wide { grid-column: 1 / -1; }
-.chart-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.chart-title { font-size: 13px; font-weight: 600; margin-bottom: 10px; }
 .chart-box { width: 100%; height: 260px; }
-.chart-tall { height: 300px; }
-.location-list { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; }
+.location-list { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
 .location-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .location-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .dashboard-grid { grid-template-columns: 1fr; }
+  .span-2, .span-3 { grid-column: auto; }
 }
 </style>

@@ -14,6 +14,8 @@ import { getAvatarColor } from '../utils/avatar'
 const portal = usePortalStore()
 const ui = useUiStore()
 const products = ref([])
+const lineProducts = computed(() => products.value.filter((p) => p.kind !== 'repository'))
+const repositories = computed(() => products.value.filter((p) => p.kind === 'repository'))
 
 onMounted(async () => {
   portal.fetchAnnouncements()
@@ -113,10 +115,21 @@ const quickLinks = [
         </div>
       </div>
 
-      <div v-if="products.length" class="card card-pad" style="margin-top: 14px">
+      <div v-if="lineProducts.length" class="card card-pad" style="margin-top: 14px">
         <h3 class="widget-title"><AppIcon name="layers" :size="16" /> Продукты линейки</h3>
         <div class="quick-links">
-          <a v-for="p in products" :key="p.id" :href="p.url || '#'" class="quick-link" :target="p.url ? '_blank' : undefined" rel="noopener">
+          <a v-for="p in lineProducts" :key="p.id" :href="p.url || '#'" class="quick-link" :target="p.url ? '_blank' : undefined" rel="noopener">
+            <AppIcon :name="p.icon || 'link'" :size="15" style="color: var(--color-primary)" />
+            {{ p.name }}
+            <AppIcon name="chevronRight" :size="14" class="muted" style="margin-left: auto" />
+          </a>
+        </div>
+      </div>
+
+      <div v-if="repositories.length" class="card card-pad" style="margin-top: 14px">
+        <h3 class="widget-title"><AppIcon name="folder" :size="16" /> Репозитории и сервисы</h3>
+        <div class="quick-links">
+          <a v-for="p in repositories" :key="p.id" :href="p.url || '#'" class="quick-link" :target="p.url ? '_blank' : undefined" rel="noopener">
             <AppIcon :name="p.icon || 'link'" :size="15" style="color: var(--color-primary)" />
             {{ p.name }}
             <AppIcon name="chevronRight" :size="14" class="muted" style="margin-left: auto" />

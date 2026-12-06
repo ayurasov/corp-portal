@@ -37,6 +37,8 @@ class ProductLink(db.Model):
     icon = db.Column(db.String(32), default="link")
     show_on_home = db.Column(db.Boolean, nullable=False, default=True)
     sso_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    # product — продукт линейки; repository — репозитории и сервисы разработки
+    kind = db.Column(db.String(16), nullable=False, default="product", server_default="product")
     sort_order = db.Column(db.Integer, nullable=False, default=100)
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
 

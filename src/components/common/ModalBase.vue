@@ -1,8 +1,12 @@
 <script setup>
 /**
  * Базовое модальное окно: Teleport + overlay + карточка (detail-modal).
- * Паттерн todo-planner (TaskDetailPanel): закрытие по фону — v-backdrop-close.
+ * Паттерн todo-planner (TaskDetailPanel): закрытие по фону — v-backdrop-close,
+ * по Esc — слушатель на window, живёт пока смонтирована модалка (UI-ревью:
+ * раньше Esc не работал ни в одном окне — «зависающие» модалки).
  */
+import { onBeforeUnmount, onMounted } from 'vue'
+
 import AppIcon from './AppIcon.vue'
 
 defineProps({
@@ -10,6 +14,16 @@ defineProps({
   wide: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close'])
+
+function onKeydown(event) {
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    emit('close')
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>

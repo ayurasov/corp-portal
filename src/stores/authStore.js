@@ -17,8 +17,6 @@ export const useAuthStore = defineStore('auth', {
       if (!this.user) return false
       return this.user.role === 'admin' || (this.user.capabilities || []).includes(capability)
     },
-  },
-  actions: {
     async bootstrap() {
       try {
         const data = await repo.me()

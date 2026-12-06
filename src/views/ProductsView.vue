@@ -1,6 +1,6 @@
 <script setup>
 /** Реестр продуктов линейки: карточки-ссылки, редактирование (integrations.manage). */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
@@ -24,6 +24,11 @@ async function load() {
   const data = await repo.products()
   products.value = data.items
 }
+
+const sections = computed(() => [
+  { kind: 'product', title: 'Продукты линейки', items: products.value.filter((p) => p.kind !== 'repository') },
+  { kind: 'repository', title: 'Репозитории и сервисы', items: products.value.filter((p) => p.kind === 'repository') },
+])
 onMounted(load)
 
 /** Переход в продукт: для ssoEnabled получаем одноразовый токен и добавляем в URL. */
@@ -45,7 +50,7 @@ async function productHref(p, event) {
 }
 
 function openCreate() {
-  form.value = { id: null, name: '', url: '', description: '', icon: 'link', showOnHome: true, sortOrder: 100 }
+  form.value = { id: null, name: '', url: '', description: '', icon: 'link', kind: 'product', showOnHome: true, ssoEnabled: false, sortOrder: 100 }
   editOpen.value = true
 }
 function openEdit(p) {
@@ -94,8 +99,10 @@ async function confirmDelete() {
 
   <EmptyState v-if="!products.length" icon="layers" title="Реестр продуктов пуст" />
 
-  <div class="cards">
-    <div v-for="p in products" :key="p.id" class="card card-pad" style="display: flex; gap: 13px">
+  <template v-for="section in sections" :key="section.kind">
+    <div class="group-title">{{ section.title }} <span class="tag">{{ section.items.length }}</span></div>
+    <div class="cards">
+    <div v-for="p in section.items" :key="p.id" class="card card-pad" style="display: flex; gap: 13px">
       <div class="avatar" style="background: var(--color-primary); width: 44px; height: 44px">
         <AppIcon :name="p.icon || 'link'" :size="20" />
       </div>
@@ -113,9 +120,10 @@ async function confirmDelete() {
         </div>
       </div>
     </div>
-  </div>
+    </div>
+  </template>
 
-  <ModalBase :title="form.id ? 'Редактирование продукта' : 'Новый продукт'" @close="editOpen = false">
+  <ModalBase v-if="editOpen" :title="form.id ? 'Редактирование продукта' : 'Новый продукт'" @close="editOpen = false">
     <form @submit.prevent="save">
       <div class="field">
         <label for="p-name">Название</label>
@@ -132,9 +140,16 @@ async function confirmDelete() {
       <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px">
         <input v-model="form.showOnHome" type="checkbox"> Показывать на главной
       </label>
-      <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 14px">
+      <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px">
         <input v-model="form.ssoEnabled" type="checkbox"> Единый вход (SSO-токен в URL)
       </label>
+      <div class="field">
+        <label for="p-kind">Вид</label>
+        <select id="p-kind" v-model="form.kind" class="input">
+          <option value="product">Продукт линейки</option>
+          <option value="repository">Репозиторий / сервис</option>
+        </select>
+      </div>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
         <button class="btn" type="button" @click="editOpen = false">Отмена</button>
         <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? 'Сохранение…' : 'Сохранить' }}</button>

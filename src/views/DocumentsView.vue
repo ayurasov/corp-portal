@@ -89,6 +89,22 @@ async function confirmDelete() {
   }
 }
 
+// Предпросмотр: pdf — встроенный просмотрщик браузера, картинки — модалка,
+// остальные форматы — только скачивание
+const preview = ref(null) // { doc, kind: 'pdf' | 'image' }
+
+const PREVIEW_IMAGE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']
+
+function canPreview(d) {
+  if (!d.contentUrl) return false
+  return d.mimeType === 'application/pdf' || PREVIEW_IMAGE.includes(d.mimeType)
+}
+
+function openPreview(d) {
+  if (!canPreview(d)) return
+  preview.value = { doc: d, kind: d.mimeType === 'application/pdf' ? 'pdf' : 'image' }
+}
+
 const grouped = computed(() => {
   const map = new Map()
   for (const d of portal.documents) {
@@ -152,8 +168,11 @@ const grouped = computed(() => {
             <td class="muted">{{ fmtSize(d.size) }}</td>
             <td class="muted">{{ fmtDate(d.createdAt) }}</td>
             <td style="white-space: nowrap; text-align: right">
+              <button v-if="canPreview(d)" class="btn btn-sm" type="button" title="Предпросмотр" @click="openPreview(d)">
+                <AppIcon name="search" :size="13" /> Открыть
+              </button>
               <a v-if="d.contentUrl" class="btn btn-sm" :href="d.contentUrl" :download="d.fileName" title="Скачать">
-                <AppIcon name="download" :size="13" /> Скачать
+                <AppIcon name="download" :size="13" />
               </a>
               <button v-if="auth.isAdmin" class="btn btn-sm btn-danger" type="button" title="Удалить" @click="deleteTarget = d">
                 <AppIcon name="trash" :size="13" />
@@ -164,6 +183,24 @@ const grouped = computed(() => {
       </table>
     </div>
   </template>
+
+  <ModalBase v-if="preview" :title="preview.doc.title" wide @close="preview = null">
+    <div class="muted" style="font-size: 12px; margin-bottom: 8px">{{ preview.doc.fileName }} · {{ fmtSize(preview.doc.size) }}</div>
+    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 10px">
+      <a class="btn btn-sm" :href="preview.doc.contentUrl" :download="preview.doc.fileName">
+        <AppIcon name="download" :size="13" /> Скачать
+      </a>
+    </div>
+    <iframe
+      v-if="preview.kind === 'pdf'"
+      :src="preview.doc.contentUrl"
+      style="width: 100%; height: 70vh; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #525659"
+      :title="preview.doc.title"
+    />
+    <div v-else style="text-align: center; background: var(--color-bg); border-radius: var(--radius-sm); padding: 12px">
+      <img :src="preview.doc.contentUrl" :alt="preview.doc.title" style="max-width: 100%; max-height: 70vh">
+    </div>
+  </ModalBase>
 
   <ModalBase v-if="uploadOpen" title="Загрузка документа" @close="uploadOpen = false">
     <form @submit.prevent="submitUpload">
