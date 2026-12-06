@@ -6,3 +6,4 @@ flask-limiter>=3.7
 pydantic>=2.7
 gunicorn>=22.0
 alembic
+ldap3

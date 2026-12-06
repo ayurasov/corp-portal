@@ -6,6 +6,7 @@ from flask import jsonify, request, session
 
 from app.extensions import db
 from app.models import User
+from app.services import audit
 from app.services.permission_service import CAPABILITIES, permission_denied_response, require_capability
 from app.users import users_bp
 
@@ -42,6 +43,30 @@ def list_users():
     return jsonify(items=[_payload(u) for u in items], capabilities=list(CAPABILITIES))
 
 
+@users_bp.route("/audit", methods=["GET"])
+def audit_events():
+    """Журнал аудита — только администраторам."""
+    if not _admin_session():
+        uid = session.get("user_id")
+        if uid is None:
+            return jsonify(error="auth_required", message="Требуется авторизация"), 401
+        return jsonify(error="permission_denied", message="Недостаточно прав"), 403
+    from app.models import AuditEvent
+
+    query = AuditEvent.query
+    action = (request.args.get("action") or "").strip()
+    if action:
+        query = query.filter(AuditEvent.action.ilike(f"{action}%"))
+    limit = min(int(request.args.get("limit", 100) or 100), 500)
+    items = query.order_by(AuditEvent.at.desc()).limit(limit).all()
+    return jsonify(items=[
+        {"id": e.id, "at": e.at.isoformat(), "actorLogin": e.actor_login,
+         "action": e.action, "entity": e.entity, "entityId": e.entity_id,
+         "details": e.details}
+        for e in items
+    ])
+
+
 @users_bp.route("", methods=["POST"])
 @require_capability("users.manage")
 def create_user():
@@ -67,6 +92,7 @@ def create_user():
     u.set_password(password)
     db.session.add(u)
     db.session.commit()
+    audit.log("users.created", "user", u.id, details={"login": u.login, "role": u.role})
     return jsonify(user=_payload(u), temporaryPassword=password), 201
 
 
@@ -92,6 +118,7 @@ def update_user(user_id):
             return permission_denied_response("Назначать администратора может только администратор")
         u.role = data["role"]
     db.session.commit()
+    audit.log("users.updated", "user", u.id, details={"fields": sorted(data.keys())})
     return jsonify(user=_payload(u))
 
 
@@ -107,6 +134,7 @@ def reset_password(user_id):
     u.set_password(password)
     u.auth_source = "local"
     db.session.commit()
+    audit.log("users.password_reset", "user", u.id)
     return jsonify(temporaryPassword=password)
 
 
@@ -118,6 +146,7 @@ def delete_user(user_id):
         return jsonify(error="not_found", message="Пользователь не найден"), 404
     if u.id == session.get("user_id"):
         return jsonify(error="invalid_request", message="Нельзя удалить свою учётную запись"), 400
+    audit.log("users.deleted", "user", u.id, details={"login": u.login})
     db.session.delete(u)
     db.session.commit()
     return "", 204

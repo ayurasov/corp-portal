@@ -5,6 +5,7 @@ import os
 from flask import current_app, jsonify, request, send_from_directory
 
 from app.auth.security import admin_required, login_required
+from app.services import audit
 from app.services.permission_service import require_capability
 from app.extensions import db
 from app.models import Announcement, Department, Duty, Employee, PolicyDocument, Position
@@ -93,6 +94,7 @@ def create_announcement():
     )
     db.session.add(a)
     db.session.commit()
+    audit.log("news.created", "announcement", a.id, details={"title": a.title})
     return jsonify(id=a.id), 201
 
 
@@ -113,6 +115,7 @@ def update_announcement(announcement_id):
     if "isImportant" in data:
         a.is_important = bool(data.get("isImportant"))
     db.session.commit()
+    audit.log("news.updated", "announcement", a.id)
     return "", 204
 
 
@@ -122,6 +125,7 @@ def delete_announcement(announcement_id):
     a = db.session.get(Announcement, announcement_id)
     if a is None:
         return jsonify(error="not_found", message="Извещение не найдено"), 404
+    audit.log("news.deleted", "announcement", a.id)
     db.session.delete(a)
     db.session.commit()
     return "", 204

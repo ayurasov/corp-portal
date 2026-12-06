@@ -29,6 +29,14 @@ services:
       SESSION_TYPE: filesystem
       SESSION_COOKIE_SECURE: "false"
       PHOTOS_DIR: /srv/app/instance/photos
+      # Вход по домену (ADR-0051): прямой bind DOMAIN\логин; при первом входе
+      # создаётся активная учётка. Отключается AUTH_LDAP_ENABLED=false.
+      AUTH_LDAP_ENABLED: ${AUTH_LDAP_ENABLED:-true}
+      AUTH_LDAP_URL: ${AUTH_LDAP_URL:-ldap://10.100.0.10}
+      AUTH_LDAP_DOMAIN: ${AUTH_LDAP_DOMAIN:-bps}
+      AUTH_LDAP_BASE_DN: ${AUTH_LDAP_BASE_DN:-DC=bps,DC=local}
+      AUTH_LDAP_CREATE_USERS: ${AUTH_LDAP_CREATE_USERS:-active}
+      AUTH_LDAP_LOGIN_HINT: ${AUTH_LDAP_LOGIN_HINT:-Логин и пароль домена BPS}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       # данные (фото сотрудников = ПДн, импорт-выгрузки) — вне git, на хосте

@@ -217,6 +217,55 @@ def test_products_registry(client):
     assert client.delete(f"/api/integrations/products/{pid}").status_code == 204
 
 
+def test_password_policy_on_change(client):
+    _login(client)
+    res = client.post("/api/auth/change-password", json={
+        "currentPassword": "admin123", "newPassword": "12345678",
+    })
+    assert res.status_code == 400  # только цифры — слабый
+
+    res = client.post("/api/auth/change-password", json={
+        "currentPassword": "admin123", "newPassword": "P@r0l%n0vy",
+    })
+    assert res.status_code == 204
+    # вход с новым паролем
+    assert _login(client, "admin", "P@r0l%n0vy").status_code == 200
+    _login(client, "admin", "P@r0l%n0vy")
+
+
+def test_audit_log_and_acl(client):
+    _login(client, "demo", "demo123")
+    assert client.get("/api/users/audit").status_code == 403
+
+    _login(client)
+    # действия порождают события
+    client.patch("/api/settings", json={"org_name": "Аудит Тест"})
+    client.post("/api/announcements", json={"title": "Для аудита", "body": "x"})
+
+    res = client.get("/api/users/audit")
+    assert res.status_code == 200
+    actions = [e["action"] for e in res.get_json()["items"]]
+    assert "settings.updated" in actions
+    assert "news.created" in actions
+    assert "auth.login" in actions
+
+    res = client.get("/api/users/audit", query_string={"action": "news"})
+    assert all(e["action"].startswith("news") for e in res.get_json()["items"])
+
+
+def test_ldap_config_from_env():
+    from app.services.corporate_auth import LdapAuthConfig
+
+    assert LdapAuthConfig.from_env({}) is None
+    assert LdapAuthConfig.from_env({"AUTH_LDAP_ENABLED": "false",
+                                    "AUTH_LDAP_URL": "ldap://x"}) is None
+    cfg = LdapAuthConfig.from_env({"AUTH_LDAP_ENABLED": "true",
+                                   "AUTH_LDAP_URL": "ldap://dc.local",
+                                   "AUTH_LDAP_DOMAIN": "bps"})
+    assert cfg is not None and cfg.domain == "bps"
+    assert cfg.user_filter  # фильтр по умолчанию задан
+
+
 def test_photo_requires_auth_and_known_employee(client):
     res = client.get("/api/photos/1.jpg")
     assert res.status_code == 401

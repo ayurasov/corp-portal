@@ -8,7 +8,7 @@ from app.auth.security import admin_required, login_required
 from app.documents import documents_bp
 from app.extensions import db
 from app.models import DocumentFile, User
-from app.services import document_service
+from app.services import audit, document_service
 
 
 def _current_login():
@@ -122,6 +122,7 @@ def upload():
             uploaded_by=_current_login(),
         )
         db.session.commit()
+        audit.log("documents.uploaded", "document", d.id, details={"file": d.file_name})
         return jsonify(_payload(d)), 201
     except document_service.DocumentStorageError as e:
         db.session.rollback()
@@ -134,6 +135,7 @@ def delete(doc_id):
     d = db.session.get(DocumentFile, doc_id)
     if d is None:
         return jsonify(error="not_found", message="Документ не найден"), 404
+    audit.log("documents.deleted", "document", d.id, details={"file": d.file_name})
     db.session.delete(d)
     db.session.commit()
     return "", 204

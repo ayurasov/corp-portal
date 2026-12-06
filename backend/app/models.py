@@ -40,6 +40,20 @@ class ProductLink(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
 
 
+class AuditEvent(db.Model):
+    """Журнал аудита: кто и когда менял сущности портала."""
+
+    __tablename__ = "audit_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow, index=True)
+    actor_login = db.Column(db.String(80), default="")
+    action = db.Column(db.String(64), nullable=False, index=True)
+    entity = db.Column(db.String(48), nullable=False)
+    entity_id = db.Column(db.String(48))
+    details = db.Column(JSON)
+
+
 class IntegrationKey(db.Model):
     """Ключ интеграции для продуктов линейки (ADR-0058 todo-planner).
 

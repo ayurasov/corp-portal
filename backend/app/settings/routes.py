@@ -13,6 +13,7 @@ DEFAULTS = {
     "org_name": "Компания",
     "home_greeting": "Новости и быстрый доступ к разделам портала",
     "announcements_page_size": "20",
+    "session_lifetime_hours": "12",
     "documents_upload_enabled": "true",
     "module_employees": "true",
     "module_documents": "true",
@@ -25,7 +26,7 @@ BOOLEAN_KEYS = {
     "documents_upload_enabled", "module_employees", "module_documents",
     "module_policies", "module_duties",
 }
-NON_NEGATIVE_INTEGER_KEYS = {"announcements_page_size"}
+NON_NEGATIVE_INTEGER_KEYS = {"announcements_page_size", "session_lifetime_hours"}
 STRING_KEYS = {"org_name", "home_greeting"}
 
 
@@ -103,4 +104,7 @@ def update_settings():
         db.session.rollback()
         return jsonify(error="invalid_request", message="; ".join(errors)), 400
     db.session.commit()
+    from app.services import audit
+
+    audit.log("settings.updated", "settings", None, details=data)
     return jsonify(settings=get_all_settings())

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppIcon from './common/AppIcon.vue'
+import ChangePasswordModal from './ChangePasswordModal.vue'
 import { API_MODE } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
@@ -16,6 +17,7 @@ const router = useRouter()
 
 const query = ref('')
 const menuOpen = ref(false)
+const passwordOpen = ref(false)
 
 const results = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -78,8 +80,11 @@ async function logout() {
             {{ getInitials(auth.user?.displayName) }}
           </div>
         </div>
-        <div v-if="menuOpen" class="card" style="position: absolute; top: calc(100% + 6px); right: 0; z-index: 80; min-width: 200px; padding: 6px">
+        <div v-if="menuOpen" class="card" style="position: absolute; top: calc(100% + 6px); right: 0; z-index: 80; min-width: 210px; padding: 6px">
           <div class="muted" style="padding: 8px 10px; font-size: 12px">{{ auth.user?.email }}</div>
+          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" @click="menuOpen = false; passwordOpen = true">
+            <AppIcon name="shield" :size="15" /> Сменить пароль
+          </button>
           <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" @click="logout">
             <AppIcon name="logout" :size="15" /> Выйти
           </button>
@@ -87,6 +92,8 @@ async function logout() {
       </div>
     </div>
   </header>
+
+  <ChangePasswordModal v-if="passwordOpen" @close="passwordOpen = false" />
 
   <button
     v-if="ui.mobileNavigationOpen"

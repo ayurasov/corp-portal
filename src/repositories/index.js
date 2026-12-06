@@ -97,6 +97,9 @@ const mockRepo = {
     await delay()
     return { orgName: 'Компания' }
   },
+  async loginHint() {
+    return { loginHint: '' }
+  },
 }
 
 const httpRepo = {
@@ -107,6 +110,7 @@ const httpRepo = {
   },
   logout: () => http.post('/auth/logout'),
   me: () => http.get('/auth/me'),
+  loginHint: () => http.get('/auth/login-hint'),
   refreshCsrf,
   announcements: (params) => http.get('/announcements', params),
   createAnnouncement: (payload) => http.post('/announcements', payload),
@@ -119,6 +123,8 @@ const httpRepo = {
   documents: (params) => http.get('/documents', params),
   documentCategories: () => http.get('/documents/categories'),
   settingsPublic: () => http.get('/settings/public'),
+  changePassword: (payload) => http.post('/auth/change-password', payload),
+  auditEvents: (params) => http.get('/users/audit', params),
   settings: () => http.get('/settings'),
   updateSettings: (patch) => http.patch('/settings', patch),
   users: (params) => http.get('/users', params),

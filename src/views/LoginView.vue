@@ -12,7 +12,16 @@ const router = useRouter()
 const route = useRoute()
 const settings = useSettingsStore()
 
-onMounted(() => settings.loadPublic())
+const loginHint = ref('')
+
+onMounted(async () => {
+  settings.loadPublic()
+  try {
+    const { repo } = await import('../repositories')
+    const data = await repo.loginHint()
+    if (data?.loginHint) loginHint.value = data.loginHint
+  } catch { /* подсказка необязательна */ }
+})
 const orgLabel = computed(() => settings.orgName || ORG_NAME)
 
 const login = ref('')
@@ -49,6 +58,7 @@ async function submit() {
         <div class="field">
           <label for="login">Логин</label>
           <input id="login" v-model="login" class="input" autocomplete="username" autofocus>
+          <span v-if="loginHint" class="muted" style="font-size: 12px">{{ loginHint }}</span>
         </div>
         <div class="field">
           <label for="password">Пароль</label>
