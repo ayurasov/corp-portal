@@ -5,14 +5,12 @@ import { useRouter } from 'vue-router'
 import AppIcon from './common/AppIcon.vue'
 import ChangePasswordModal from './ChangePasswordModal.vue'
 import NotificationBell from './NotificationBell.vue'
-import { API_MODE } from '../repositories'
+import { API_MODE, repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
-import { usePortalStore } from '../stores/portalStore'
 import { useUiStore } from '../stores/uiStore'
 import { getInitials, getAvatarColor, getShortName } from '../utils/avatar'
 
 const auth = useAuthStore()
-const portal = usePortalStore()
 const ui = useUiStore()
 const router = useRouter()
 
@@ -20,22 +18,50 @@ const query = ref('')
 const menuOpen = ref(false)
 const passwordOpen = ref(false)
 
-const results = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  if (q.length < 2) return []
-  return portal.employees
-    .filter((e) => e.fullName.toLowerCase().includes(q) || (e.department || '').toLowerCase().includes(q))
-    .slice(0, 8)
+// Фаза 12: глобальный поиск на сервере (/api/search) — сотрудники, положения,
+// извещения, корреспонденция; отклик после 300 мс паузы набора
+const searchResults = ref(null)
+let searchTimer = null
+
+watch(query, (value) => {
+  clearTimeout(searchTimer)
+  const q = value.trim()
+  if (q.length < 2) {
+    searchResults.value = null
+    return
+  }
+  searchTimer = setTimeout(async () => {
+    try {
+      searchResults.value = await repo.search(q)
+    } catch {
+      searchResults.value = null
+    }
+  }, 300)
 })
 
-watch(query, () => {
-  if (query.value.trim()) portal.fetchEmployees()
+const hasResults = computed(() => {
+  const r = searchResults.value
+  return Boolean(r) && Boolean(
+    r.employees.length || r.documents.length || r.announcements.length || r.correspondence.length,
+  )
 })
+
+function resetSearch() {
+  clearTimeout(searchTimer)
+  query.value = ''
+  searchResults.value = null
+}
 
 function openEmployee(id) {
-  query.value = ''
+  resetSearch()
   ui.openEmployee(id)
 }
+
+function goToSection(name, q, extra = {}) {
+  resetSearch()
+  router.push({ name, query: q ? { q, ...extra } : extra })
+}
+
 async function logout() {
   menuOpen.value = false
   await auth.logout()
@@ -54,20 +80,52 @@ async function logout() {
       <AppIcon name="menu" :size="20" />
     </button>
 
-    <div v-click-outside="() => (query = '')" class="search-wrap">
+    <div v-click-outside="resetSearch" class="search-wrap">
       <AppIcon class="search-icon" name="search" :size="15" />
-      <input v-model="query" class="input" type="search" placeholder="Поиск сотрудника…" aria-label="Глобальный поиск" />
-      <div v-if="results.length" class="card search-dropdown scroll-thin">
-        <div v-for="e in results" :key="e.id" class="search-result" @click="openEmployee(e.id)">
-          <div class="avatar avatar-sm" :style="{ background: getAvatarColor(e.fullName) }">
-            <img v-if="e.photoUrl" :src="e.photoUrl" :alt="e.fullName">
-            <template v-else>{{ getInitials(e.fullName) }}</template>
+      <input v-model="query" class="input" type="search" placeholder="Поиск по порталу…" aria-label="Глобальный поиск" />
+      <div v-if="hasResults" class="card search-dropdown scroll-thin">
+        <template v-if="searchResults.employees.length">
+          <div class="search-group-title">Сотрудники</div>
+          <div v-for="e in searchResults.employees" :key="`e${e.id}`" class="search-result" @click="openEmployee(e.id)">
+            <div class="avatar avatar-sm" :style="{ background: getAvatarColor(e.fullName) }">
+              <img v-if="e.photoUrl" :src="e.photoUrl" :alt="e.fullName">
+              <template v-else>{{ getInitials(e.fullName) }}</template>
+            </div>
+            <div style="min-width: 0">
+              <div style="font-size: 13px; font-weight: 600">{{ e.fullName }}</div>
+              <div class="muted" style="font-size: 12px">{{ e.position || e.department }}</div>
+            </div>
           </div>
-          <div style="min-width: 0">
-            <div style="font-size: 13px; font-weight: 600">{{ e.fullName }}</div>
-            <div class="muted" style="font-size: 12px">{{ e.position || e.department }}</div>
+        </template>
+        <template v-if="searchResults.documents.length">
+          <div class="search-group-title">Положения</div>
+          <div v-for="d in searchResults.documents" :key="`d${d.id}`" class="search-result" @click="goToSection('documents', d.title)">
+            <AppIcon name="file" :size="18" />
+            <div style="min-width: 0">
+              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ d.title }}</div>
+              <div class="muted" style="font-size: 12px">{{ d.docType }}{{ d.number ? ` № ${d.number}` : '' }} · {{ d.actionStatus }}</div>
+            </div>
           </div>
-        </div>
+        </template>
+        <template v-if="searchResults.announcements.length">
+          <div class="search-group-title">Извещения</div>
+          <div v-for="a in searchResults.announcements" :key="`a${a.id}`" class="search-result" @click="goToSection('announcements')">
+            <AppIcon name="newspaper" :size="18" />
+            <div style="min-width: 0">
+              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ a.title }}</div>
+            </div>
+          </div>
+        </template>
+        <template v-if="searchResults.correspondence.length">
+          <div class="search-group-title">Корреспонденция</div>
+          <div v-for="c in searchResults.correspondence" :key="`c${c.id}`" class="search-result" @click="goToSection('correspondence', c.subject || c.correspondent, { direction: c.direction })">
+            <AppIcon name="mail" :size="18" />
+            <div style="min-width: 0">
+              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ c.correspondent }}</div>
+              <div class="muted search-ellipsis" style="font-size: 12px">{{ c.regNumber }} от {{ c.regDate }}{{ c.subject ? ` — ${c.subject}` : '' }}</div>
+            </div>
+          </div>
+        </template>
       </div>
     </div>
 

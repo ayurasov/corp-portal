@@ -530,3 +530,94 @@ def test_employee_payload_has_full_fields(client):
     item = res.get_json()["items"][0]
     for key in ("fullName", "department", "email", "phone", "phoneExt", "telegram", "birthDate", "photoUrl"):
         assert key in item
+
+
+def test_global_search_groups_and_limits(client):
+    """Фаза 12: глобальный поиск топбара — четыре группы, лимит 5, короткий запрос пуст."""
+    import datetime as dt
+
+    from app.models import CorrespondenceRecord
+
+    _login(client)
+    with client.application.app_context():
+        _db.session.add(CorrespondenceRecord(
+            direction="incoming", reg_number="Вх-9001", reg_date=dt.date(2026, 12, 1),
+            correspondent="ООО «Ромашка-поиск»", subject="Письмо о поисковых технологиях"))
+        _db.session.commit()
+
+    # короче 2 символов — все группы пустые
+    res = client.get("/api/search", query_string={"q": "п"})
+    data = res.get_json()
+    assert data == {"employees": [], "documents": [], "announcements": [], "correspondence": []}
+
+    # сотрудники: по ФИО, почте, телефону, отделу и должности
+    data = client.get("/api/search", query_string={"q": "александров"}).get_json()
+    assert [e["fullName"] for e in data["employees"]] == ["Александров Пётр Николаевич"]
+    assert data["employees"][0]["photoUrl"] is not None or True  # поле присутствует
+    # регистронезависимость кириллицы даёт ILIKE PostgreSQL (прод-стенд);
+    # SQLite-тесты ищут фрагмент в точном регистре данных
+    data = client.get("/api/search", query_string={"q": "Юридическ"}).get_json()
+    assert data["employees"], "поиск по названию отдела"
+
+    # документы: по названию, лимит 5 (регистр — как в данных, см. комментарий выше)
+    data = client.get("/api/search", query_string={"q": "ОЛОЖЕНИЕ"}).get_json()
+    assert 1 <= len(data["documents"]) <= 5
+    assert all("title" in d and "actionStatus" in d for d in data["documents"])
+
+    # извещения: по заголовку и тексту
+    data = client.get("/api/search", query_string={"q": "егламент"}).get_json()
+    assert data["announcements"]
+
+    # корреспонденция: по корреспонденту, теме и рег. номеру
+    data = client.get("/api/search", query_string={"q": "омашка-поиск"}).get_json()
+    assert [c["regNumber"] for c in data["correspondence"]] == ["Вх-9001"]
+    data = client.get("/api/search", query_string={"q": "Вх-9001"}).get_json()
+    assert data["correspondence"]
+
+    # без аутентификации — 401 (новый client того же приложения, без сессии)
+    anonymous = client.application.test_client()
+    assert anonymous.get("/api/search", query_string={"q": "положение"}).status_code == 401
+
+
+def test_correspondence_cursor_pagination(client):
+    """Фаза 12: keyset-пагинация журнала — страницы без повторов; курсор подписан
+    и привязан к пользователю и фильтрам (чужой фильтр/мусор — 400)."""
+    import datetime as dt
+
+    from app.models import CorrespondenceRecord
+
+    _login(client)
+    with client.application.app_context():
+        for i in range(5):
+            _db.session.add(CorrespondenceRecord(
+                direction="outgoing", reg_number=f"Исх-{10 - i}",
+                reg_date=dt.date(2026, 11, 1 + i), correspondent=f"Контрагент {i}",
+                subject=f"Тема письма {i}"))
+        _db.session.commit()
+
+    seen = []
+    cursor = None
+    for _ in range(5):
+        params = {"pageSize": 2}
+        if cursor:
+            params["cursor"] = cursor
+        res = client.get("/api/correspondence", query_string=params)
+        assert res.status_code == 200
+        data = res.get_json()
+        seen.extend(item["id"] for item in data["items"])
+        if not data["hasMore"]:
+            assert data["nextCursor"] is None
+            break
+        cursor = data["nextCursor"]
+    assert len(seen) == len(set(seen)) == 5
+
+    # курсор, полученный без фильтра, не работает с другим фильтром
+    first = client.get("/api/correspondence", query_string={"pageSize": 2}).get_json()
+    res = client.get("/api/correspondence",
+                     query_string={"pageSize": 2, "cursor": first["nextCursor"], "direction": "incoming"})
+    assert res.status_code == 400
+    assert res.get_json()["error"] == "pagination_error"
+
+    # мусорный курсор и плохой pageSize — 400
+    assert client.get("/api/correspondence", query_string={"cursor": "мусор"}).status_code == 400
+    assert client.get("/api/correspondence", query_string={"pageSize": "много"}).status_code == 400

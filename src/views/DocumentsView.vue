@@ -1,6 +1,7 @@
 <script setup>
 /** Библиотека документов: поиск, категории, скачивание/просмотр, загрузка (админ). */
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
@@ -10,11 +11,13 @@ import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
 import { useToastStore } from '../stores/toastStore'
 
+const route = useRoute()
 const portal = usePortalStore()
 const auth = useAuthStore()
 const toast = useToastStore()
 
-const q = ref('')
+// Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=)
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const category = ref('')
 const uploadOpen = ref(false)
 const deleteTarget = ref(null)
@@ -27,6 +30,9 @@ onMounted(() => {
 })
 watch([q, category], () => {
   portal.fetchDocuments({ q: q.value || undefined, category: category.value || undefined })
+})
+watch(() => route.query.q, (value) => {
+  if (typeof value === 'string') q.value = value
 })
 
 function fmtSize(bytes) {

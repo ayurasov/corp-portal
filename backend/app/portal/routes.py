@@ -3,12 +3,14 @@
 import os
 
 from flask import current_app, jsonify, request, send_from_directory
+from sqlalchemy import or_
 
 from app.auth.security import admin_required, login_required
 from app.services import audit, notification_service
 from app.services.permission_service import require_capability
 from app.extensions import db
-from app.models import Announcement, Department, Duty, Employee, PolicyDocument, Position
+from app.models import (Announcement, CorrespondenceRecord, Department, Duty,
+                        Employee, PolicyDocument, Position)
 from app.portal import portal_bp
 
 
@@ -140,11 +142,70 @@ def list_employees():
     query = Employee.query.filter_by(is_active=True)
     if q:
         like = f"%{q}%"
-        query = query.filter(Employee.full_name.ilike(like))
+        query = query.filter(or_(Employee.full_name.ilike(like),
+                                 Employee.email.ilike(like),
+                                 Employee.phone.ilike(like)))
     if department:
         query = query.join(Department).filter(Department.name == department)
     items = query.order_by(Employee.full_name).all()
     return jsonify(items=[_employee_payload(e) for e in items])
+
+
+@portal_bp.route("/search", methods=["GET"])
+@login_required
+def global_search():
+    """Глобальный поиск топбара (фаза 12): сотрудники, положения, извещения,
+    корреспонденция — группами по 5. Реестр положений и журнал корреспонденции
+    видны всем аутентифицированным (как в своих разделах), фокус-группы
+    ограничивают только файлы положений, не записи реестра."""
+    q = (request.args.get("q") or "").strip()
+    if len(q) < 2:
+        return jsonify(employees=[], documents=[], announcements=[], correspondence=[])
+    like = f"%{q}%"
+
+    employees = (Employee.query.filter_by(is_active=True)
+                 .outerjoin(Department).outerjoin(Position)
+                 .filter(or_(Employee.full_name.ilike(like),
+                             Employee.email.ilike(like),
+                             Employee.phone.ilike(like),
+                             Department.name.ilike(like),
+                             Position.name.ilike(like)))
+                 .order_by(Employee.full_name).limit(5).all())
+
+    documents = (PolicyDocument.query
+                 .filter(or_(PolicyDocument.title.ilike(like),
+                             PolicyDocument.number.ilike(like),
+                             PolicyDocument.section.ilike(like)))
+                 .order_by(PolicyDocument.title).limit(5).all())
+
+    announcements = (Announcement.query
+                     .filter(or_(Announcement.title.ilike(like),
+                                 Announcement.body.ilike(like)))
+                     .order_by(Announcement.published_at.desc()).limit(5).all())
+
+    correspondence = (CorrespondenceRecord.query
+                      .filter(or_(CorrespondenceRecord.correspondent.ilike(like),
+                                  CorrespondenceRecord.subject.ilike(like),
+                                  CorrespondenceRecord.reg_number.ilike(like)))
+                      .order_by(CorrespondenceRecord.reg_date.desc()).limit(5).all())
+
+    return jsonify(
+        employees=[{"id": e.id, "fullName": e.full_name,
+                    "position": e.position.name if e.position else None,
+                    "department": e.department.name if e.department else None,
+                    "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None}
+                   for e in employees],
+        documents=[{"id": p.id, "title": p.title, "docType": p.doc_type,
+                    "number": p.number, "actionStatus": p.action_status}
+                   for p in documents],
+        announcements=[{"id": a.id, "title": a.title,
+                        "publishedAt": a.published_at.isoformat()}
+                       for a in announcements],
+        correspondence=[{"id": r.id, "direction": r.direction, "regNumber": r.reg_number,
+                         "regDate": r.reg_date.isoformat(), "correspondent": r.correspondent,
+                         "subject": r.subject}
+                        for r in correspondence],
+    )
 
 
 @portal_bp.route("/employees/<int:employee_id>", methods=["GET"])

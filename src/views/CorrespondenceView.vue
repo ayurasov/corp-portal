@@ -1,6 +1,7 @@
 <script setup>
 /** Журнал корреспонденции: входящая/исходящая, регистрация, поиск. */
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
@@ -10,11 +11,13 @@ import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { useToastStore } from '../stores/toastStore'
 
+const route = useRoute()
 const auth = useAuthStore()
 const toast = useToastStore()
 
-const direction = ref('incoming')
-const q = ref('')
+// Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=&direction=)
+const direction = ref(route.query.direction === 'outgoing' ? 'outgoing' : 'incoming')
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const records = ref([])
 const regOpen = ref(false)
 const detail = ref(null)
@@ -22,15 +25,40 @@ const deleteTarget = ref(null)
 const saving = ref(false)
 const form = ref({})
 
+watch(() => route.query.q, (value) => {
+  if (typeof value === 'string') {
+    q.value = value
+    load()
+  }
+})
+
 const DIRECTION_LABELS = { incoming: 'Входящая', outgoing: 'Исходящая' }
+
+// Фаза 12: keyset-пагинация — страница 50 записей, продолжение по подписанному курсору
+const hasMore = ref(false)
+const nextCursor = ref(null)
 
 async function load() {
   const data = await repo.correspondence({
     direction: direction.value,
     q: q.value || undefined,
-    limit: 200,
+    pageSize: 50,
   })
   records.value = data.items
+  hasMore.value = Boolean(data.hasMore)
+  nextCursor.value = data.nextCursor || null
+}
+
+async function loadMore() {
+  const data = await repo.correspondence({
+    direction: direction.value,
+    q: q.value || undefined,
+    pageSize: 50,
+    cursor: nextCursor.value || undefined,
+  })
+  records.value = records.value.concat(data.items)
+  hasMore.value = Boolean(data.hasMore)
+  nextCursor.value = data.nextCursor || null
 }
 onMounted(load)
 
@@ -152,6 +180,11 @@ function fmtDate(iso) {
         </tr>
       </tbody>
     </table>
+    <div v-if="hasMore" style="display: flex; justify-content: center; margin-top: 14px">
+      <button class="btn btn-ghost" type="button" @click="loadMore">
+        <AppIcon name="history" :size="14" /> Показать ещё
+      </button>
+    </div>
   </div>
 
   <ModalBase v-if="detail" :title="`Запись № ${detail.regNumber}`" wide @close="detail = null">

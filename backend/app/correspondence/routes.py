@@ -3,6 +3,7 @@
 import datetime as dt
 
 from flask import jsonify, request
+from sqlalchemy import and_, or_
 
 from app.correspondence import correspondence_bp
 from app.extensions import db
@@ -46,28 +47,90 @@ def list_records():
 
 
 def _list_impl():
-    query = CorrespondenceRecord.query
-    direction = (request.args.get("direction") or "").strip()
-    q = (request.args.get("q") or "").strip()
-    date_from = _parse_date(request.args.get("from"))
-    date_to = _parse_date(request.args.get("to"))
-    if direction in ("incoming", "outgoing"):
-        query = query.filter_by(direction=direction)
-    if q:
-        like = f"%{q}%"
-        query = query.filter(
-            CorrespondenceRecord.correspondent.ilike(like)
-            | CorrespondenceRecord.subject.ilike(like)
-            | CorrespondenceRecord.reg_number.ilike(like)
-        )
-    if date_from:
-        query = query.filter(CorrespondenceRecord.reg_date >= date_from)
-    if date_to:
-        query = query.filter(CorrespondenceRecord.reg_date <= date_to)
-    limit = min(int(request.args.get("limit", 100) or 100), 500)
-    items = query.order_by(CorrespondenceRecord.reg_date.desc(),
-                           CorrespondenceRecord.reg_number.desc()).limit(limit).all()
-    return jsonify(items=[_payload(r) for r in items])
+    """Журнал постранично (фаза 12, keyset по рег. дате + номеру + id): курсор
+    подписан и привязан к пользователю и фильтрам; стабильный порядок при
+    регистрации новых записей между страницами."""
+    from app.auth.security import current_user_id
+    from app.pagination import (
+        PaginationError, decode_cursor, encode_cursor,
+        normalize_search, parse_page_size, query_fingerprint,
+    )
+
+    try:
+        user_id = current_user_id()
+        page_size = parse_page_size(request.args.get("pageSize"))
+        direction = (request.args.get("direction") or "").strip()
+        q = normalize_search(request.args.get("q"))
+        date_from = _parse_date(request.args.get("from"))
+        date_to = _parse_date(request.args.get("to"))
+        if direction and direction not in ("incoming", "outgoing"):
+            raise PaginationError("direction должен быть incoming или outgoing")
+
+        query_hash = query_fingerprint({
+            "filters": {"direction": direction, "q": q,
+                        "from": date_from.isoformat() if date_from else None,
+                        "to": date_to.isoformat() if date_to else None},
+        })
+        query = CorrespondenceRecord.query
+        if direction:
+            query = query.filter_by(direction=direction)
+        if q:
+            like = f"%{q}%"
+            query = query.filter(
+                CorrespondenceRecord.correspondent.ilike(like)
+                | CorrespondenceRecord.subject.ilike(like)
+                | CorrespondenceRecord.reg_number.ilike(like)
+            )
+        if date_from:
+            query = query.filter(CorrespondenceRecord.reg_date >= date_from)
+        if date_to:
+            query = query.filter(CorrespondenceRecord.reg_date <= date_to)
+
+        cursor_date = cursor_number = cursor_id = None
+        cursor_token = request.args.get("cursor")
+        if cursor_token:
+            cursor = decode_cursor(cursor_token, resource="correspondence",
+                                   user_id=user_id, query_hash=query_hash)
+            key = cursor["k"]  # составной ключ [рег. дата ISO, рег. номер]
+            if not isinstance(key, list) or len(key) != 2:
+                raise PaginationError("Курсор не содержит позиции сортировки")
+            try:
+                cursor_date = dt.date.fromisoformat(str(key[0])[:10])
+            except ValueError as exc:
+                raise PaginationError("Курсор содержит некорректную дату") from exc
+            cursor_number = str(key[1])
+            cursor_id = int(cursor["id"])
+            # строгое «следующее» после позиции курсора в порядке (date, number, id) desc
+            query = query.filter(
+                or_(
+                    CorrespondenceRecord.reg_date < cursor_date,
+                    and_(CorrespondenceRecord.reg_date == cursor_date,
+                         CorrespondenceRecord.reg_number < cursor_number),
+                    and_(CorrespondenceRecord.reg_date == cursor_date,
+                         CorrespondenceRecord.reg_number == cursor_number,
+                         CorrespondenceRecord.id < cursor_id),
+                ))
+
+        rows = (query.order_by(CorrespondenceRecord.reg_date.desc(),
+                               CorrespondenceRecord.reg_number.desc(),
+                               CorrespondenceRecord.id.desc())
+                .limit(page_size + 1).all())
+        has_more = len(rows) > page_size
+        items = rows[:page_size]
+
+        next_cursor = None
+        if has_more and items:
+            last = items[-1]
+            next_cursor = encode_cursor(
+                resource="correspondence", user_id=user_id,
+                last_value=[last.reg_date.isoformat(), last.reg_number],
+                last_id=last.id,
+                query_hash=query_hash,
+            )
+        return jsonify(items=[_payload(r) for r in items],
+                       nextCursor=next_cursor, hasMore=has_more)
+    except PaginationError as exc:
+        return jsonify(error="pagination_error", message=str(exc)), 400
 
 
 @correspondence_bp.route("/export", methods=["GET"])

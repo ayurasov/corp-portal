@@ -41,6 +41,22 @@ const mockRepo = {
     await delay()
     return { items: mockAnnouncements }
   },
+  async search(q) {
+    await delay()
+    const norm = (v) => (v === null || v === undefined ? '' : String(v)).toLowerCase()
+    const query = norm(String(q || '').trim())
+    if (query.length < 2) return { employees: [], documents: [], announcements: [], correspondence: [] }
+    const has = (...vals) => vals.some((v) => norm(v).includes(query))
+    return {
+      employees: mockEmployees.filter((e) => has(e.fullName, e.department, e.position, e.email)).slice(0, 5)
+        .map((e) => ({ id: e.id, fullName: e.fullName, position: e.position, department: e.department, photoUrl: e.photoUrl || null })),
+      documents: mockPolicies.filter((p) => has(p.title, p.number, p.section)).slice(0, 5)
+        .map((p) => ({ id: p.id, title: p.title, docType: p.docType, number: p.number, actionStatus: p.actionStatus })),
+      announcements: mockAnnouncements.filter((a) => has(a.title, a.body)).slice(0, 5)
+        .map((a) => ({ id: a.id, title: a.title, publishedAt: a.publishedAt })),
+      correspondence: [],
+    }
+  },
   async employees(params = {}) {
     await delay()
     let items = mockEmployees
@@ -117,6 +133,7 @@ const httpRepo = {
   updateAnnouncement: (id, payload) => http.patch(`/announcements/${id}`, payload),
   deleteAnnouncement: (id) => http.delete(`/announcements/${id}`),
   employees: (params) => http.get('/employees', params),
+  search: (q) => http.get('/search', { q }),
   policies: (params) => http.get('/policies', params),
   createPolicy: (payload) => http.post('/policies', payload),
   updatePolicy: (id, payload) => http.patch(`/policies/${id}`, payload),
