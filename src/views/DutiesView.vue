@@ -1,9 +1,11 @@
 <script setup>
 /** Реестр функциональных обязанностей: поиск, фильтр отдела,
  * раскрываемая строка с полным описанием (UI-ревью: «нельзя посмотреть»). */
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import SortTh from '../components/common/SortTh.vue'
+import { useTableSort } from '../utils/tableSort'
 import EmptyState from '../components/common/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { usePortalStore } from '../stores/portalStore'
@@ -24,6 +26,16 @@ watch([q, department], () => {
 function toggle(id) {
   expanded.value = expanded.value === id ? null : id
 }
+
+// сортировка реестра по клику на заголовок
+const { sortBy, sortDir, toggle: toggleSort, apply } = useTableSort('title')
+const sortedDuties = computed(() => apply(portal.duties, {
+  title: (d) => d.title,
+  department: (d) => d.department,
+  responsiblePosition: (d) => d.responsiblePosition,
+  status: (d) => d.status,
+  version: (d) => d.version,
+}))
 </script>
 
 <template>
@@ -51,15 +63,15 @@ function toggle(id) {
       <thead>
         <tr>
           <th style="width: 30px"></th>
-          <th>Обязанность</th>
-          <th>Отдел</th>
-          <th>Ответственный</th>
-          <th>Статус</th>
-          <th>Версия</th>
+          <SortTh label="Обязанность" :active="sortBy === 'title'" :dir="sortDir" @sort="toggle('title')" />
+          <SortTh label="Отдел" :active="sortBy === 'department'" :dir="sortDir" @sort="toggle('department')" />
+          <SortTh label="Ответственный" :active="sortBy === 'responsiblePosition'" :dir="sortDir" @sort="toggle('responsiblePosition')" />
+          <SortTh label="Статус" :active="sortBy === 'status'" :dir="sortDir" @sort="toggle('status')" />
+          <SortTh label="Версия" :active="sortBy === 'version'" :dir="sortDir" @sort="toggle('version')" />
         </tr>
       </thead>
       <tbody>
-        <template v-for="d in portal.duties" :key="d.id">
+        <template v-for="d in sortedDuties" :key="d.id">
           <tr class="row-click" @click="toggle(d.id)">
             <td>
               <AppIcon name="more" :size="12"

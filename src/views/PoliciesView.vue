@@ -3,6 +3,8 @@ import { onMounted, ref, watch } from 'vue'
 import { repo } from '../repositories'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import SortTh from '../components/common/SortTh.vue'
+import { useTableSort } from '../utils/tableSort'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -17,6 +19,17 @@ const ui = useUiStore()
 const toast = useToastStore()
 const auth = useAuthStore()
 const q = ref('')
+
+// сортировка реестра по клику на заголовок
+const { sortBy, sortDir, toggle, apply } = useTableSort('title')
+const sortedPolicies = computed(() => apply(portal.policies, {
+  number: (x) => x.number,
+  docType: (x) => x.docType,
+  title: (x) => x.title,
+  actionStatus: (x) => x.actionStatus,
+  responsible: (x) => x.responsible,
+  version: (x) => x.version,
+}))
 const editModal = ref(null) // null | {} (создание) | policy
 const deleteTarget = ref(null)
 
@@ -77,17 +90,17 @@ watch([q, actionStatus, docType], () => {
     <table class="grid">
       <thead>
         <tr>
-          <th>№</th>
-          <th>Тип</th>
-          <th>Название</th>
-          <th>Статус</th>
-          <th>Ответственный</th>
-          <th>Версия</th>
+          <SortTh label="№" :active="sortBy === 'number'" :dir="sortDir" @sort="toggle('number')" />
+          <SortTh label="Тип" :active="sortBy === 'docType'" :dir="sortDir" @sort="toggle('docType')" />
+          <SortTh label="Название" :active="sortBy === 'title'" :dir="sortDir" @sort="toggle('title')" />
+          <SortTh label="Статус" :active="sortBy === 'actionStatus'" :dir="sortDir" @sort="toggle('actionStatus')" />
+          <SortTh label="Ответственный" :active="sortBy === 'responsible'" :dir="sortDir" @sort="toggle('responsible')" />
+          <SortTh label="Версия" :active="sortBy === 'version'" :dir="sortDir" @sort="toggle('version')" />
           <th v-if="auth.can('documents.manage')"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="p in portal.policies" :key="p.id" class="row-click" @click="ui.openPolicy(p.id)">
+        <tr v-for="p in sortedPolicies" :key="p.id" class="row-click" @click="ui.openPolicy(p.id)">
           <td class="muted">{{ p.number }}</td>
           <td><span class="tag">{{ p.docType }}</span></td>
           <td>

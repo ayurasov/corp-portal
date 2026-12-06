@@ -9,6 +9,8 @@ import EmptyState from '../components/common/EmptyState.vue'
 import SearchMultiSelect from '../components/common/SearchMultiSelect.vue'
 import ViewModeToggle from '../components/common/ViewModeToggle.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
+import SortTh from '../components/common/SortTh.vue'
+import { useTableSort } from '../utils/tableSort'
 import EmployeeAvatar from '../components/employees/EmployeeAvatar.vue'
 import EmployeeEditModal from '../components/employees/EmployeeEditModal.vue'
 import { repo } from '../repositories'
@@ -100,11 +102,26 @@ async function confirmDelete() {
 }
 
 // при мультиселекте бэкенд фильтрует по одному отделу — остальные фильтруем локально
-const filtered = computed(() =>
+const filteredBase = computed(() =>
   departments.value.length > 1
     ? portal.employees.filter((e) => departments.value.includes(e.department))
     : portal.employees,
 )
+
+// обратная совместимость шаблона карточек
+const filtered = filteredBase
+
+// сортировка по клику на заголовок (таблица); карточки остаются по ФИО
+const { sortBy, sortDir, toggle, apply } = useTableSort('fullName')
+const tableRows = computed(() => apply(filteredBase.value, {
+  fullName: (e) => e.fullName,
+  position: (e) => e.position,
+  department: (e) => e.department,
+  phoneExt: (e) => e.phoneExt,
+  email: (e) => e.email,
+  workFormat: (e) => e.workFormat,
+  location: (e) => e.location,
+}))
 
 const groups = computed(() => {
   const map = new Map()
@@ -235,18 +252,18 @@ const formatTag = (value) => {
       <thead>
         <tr>
           <th style="width: 44px"></th>
-          <th>Сотрудник</th>
-          <th>Должность</th>
-          <th>Подразделение</th>
-          <th>Вн. номер</th>
-          <th>Почта</th>
-          <th>Формат</th>
-          <th>Город</th>
+          <SortTh label="Сотрудник" :active="sortBy === 'fullName'" :dir="sortDir" @sort="toggle('fullName')" />
+          <SortTh label="Должность" :active="sortBy === 'position'" :dir="sortDir" @sort="toggle('position')" />
+          <SortTh label="Подразделение" :active="sortBy === 'department'" :dir="sortDir" @sort="toggle('department')" />
+          <SortTh label="Вн. номер" :active="sortBy === 'phoneExt'" :dir="sortDir" @sort="toggle('phoneExt')" />
+          <SortTh label="Почта" :active="sortBy === 'email'" :dir="sortDir" @sort="toggle('email')" />
+          <SortTh label="Формат" :active="sortBy === 'workFormat'" :dir="sortDir" @sort="toggle('workFormat')" />
+          <SortTh label="Город" :active="sortBy === 'location'" :dir="sortDir" @sort="toggle('location')" />
           <th v-if="auth.can('org.manage')" style="width: 120px"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="e in filtered" :key="e.id" class="row-click" @click="ui.openEmployee(e.id)">
+        <tr v-for="e in tableRows" :key="e.id" class="row-click" @click="ui.openEmployee(e.id)">
           <td><EmployeeAvatar :full-name="e.fullName" :photo-url="e.photoUrl" size="sm" /></td>
           <td style="font-weight: 600; white-space: nowrap">{{ e.fullName }}</td>
           <td>{{ e.position || '—' }}</td>

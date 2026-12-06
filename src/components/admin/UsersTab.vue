@@ -1,8 +1,10 @@
 <script setup>
 /** Управление учётными записями: создание, полномочия, сброс пароля. */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
+import SortTh from '../common/SortTh.vue'
+import { useTableSort } from '../../utils/tableSort'
 import ConfirmModal from '../common/ConfirmModal.vue'
 import EmptyState from '../common/EmptyState.vue'
 import ModalBase from '../common/ModalBase.vue'
@@ -15,6 +17,15 @@ const toast = useToastStore()
 const portal = usePortalStore()
 
 const users = ref([])
+
+// сортировка по клику на заголовок
+const { sortBy, sortDir, toggle, apply } = useTableSort('login')
+const sortedUsers = computed(() => apply(users.value, {
+  login: (u) => u.login,
+  name: (u) => u.name,
+  role: (u) => u.role,
+  status: (u) => (u.isActive === false ? '0' : '1'),
+}))
 const capabilities = ref([])
 const q = ref('')
 const editOpen = ref(false)
@@ -124,16 +135,16 @@ function toggleCap(cap) {
       <thead>
         <tr>
           <th style="width: 44px"></th>
-          <th>Логин</th>
-          <th>Имя</th>
-          <th>Роль</th>
+          <SortTh label="Логин" :active="sortBy === 'login'" :dir="sortDir" @sort="toggle('login')" />
+          <SortTh label="Имя" :active="sortBy === 'name'" :dir="sortDir" @sort="toggle('name')" />
+          <SortTh label="Роль" :active="sortBy === 'role'" :dir="sortDir" @sort="toggle('role')" />
           <th>Полномочия</th>
-          <th>Статус</th>
+          <SortTh label="Статус" :active="sortBy === 'status'" :dir="sortDir" @sort="toggle('status')" />
           <th style="width: 130px"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="u in users" :key="u.id">
+        <tr v-for="u in sortedUsers" :key="u.id">
           <td><div class="avatar avatar-sm" :style="{ background: getAvatarColor(u.displayName) }">{{ getInitials(u.displayName) }}</div></td>
           <td style="font-weight: 600">{{ u.login }}</td>
           <td>{{ u.displayName }}</td>

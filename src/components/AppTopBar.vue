@@ -41,8 +41,10 @@ watch(query, (value) => {
 
 const hasResults = computed(() => {
   const r = searchResults.value
-  return Boolean(r) && Boolean(
-    r.employees.length || r.documents.length || r.announcements.length || r.correspondence.length,
+  if (!r) return false
+  return Boolean(
+    r.employees.length || r.policies.length || r.files.length || r.duties.length
+    || r.announcements.length || r.correspondence.length || r.events.length,
   )
 })
 
@@ -60,6 +62,12 @@ function openEmployee(id) {
 function goToSection(name, q, extra = {}) {
   resetSearch()
   router.push({ name, query: q ? { q, ...extra } : extra })
+}
+
+/** Найденный файл: pdf/картинки открываем напрямую, остальное скачиваем */
+function openFile(f) {
+  resetSearch()
+  window.open(f.contentUrl, '_blank', 'noopener')
 }
 
 async function logout() {
@@ -97,13 +105,43 @@ async function logout() {
             </div>
           </div>
         </template>
-        <template v-if="searchResults.documents.length">
+        <template v-if="searchResults.policies.length">
           <div class="search-group-title">Положения</div>
-          <div v-for="d in searchResults.documents" :key="`d${d.id}`" class="search-result" @click="goToSection('documents', d.title)">
-            <AppIcon name="file" :size="18" />
+          <div v-for="d in searchResults.policies" :key="`p${d.id}`" class="search-result" @click="goToSection('policies', d.title)">
+            <AppIcon name="clipboard" :size="18" />
             <div style="min-width: 0">
               <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ d.title }}</div>
               <div class="muted" style="font-size: 12px">{{ d.docType }}{{ d.number ? ` № ${d.number}` : '' }} · {{ d.actionStatus }}</div>
+            </div>
+          </div>
+        </template>
+        <template v-if="searchResults.files.length">
+          <div class="search-group-title">Файлы</div>
+          <div v-for="f in searchResults.files" :key="`f${f.id}`" class="search-result" @click="openFile(f)">
+            <AppIcon name="file" :size="18" />
+            <div style="min-width: 0">
+              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ f.title }}</div>
+              <div class="muted search-ellipsis" style="font-size: 12px">{{ f.fileName }}</div>
+            </div>
+          </div>
+        </template>
+        <template v-if="searchResults.duties.length">
+          <div class="search-group-title">Обязанности</div>
+          <div v-for="d in searchResults.duties" :key="`du${d.id}`" class="search-result" @click="goToSection('duties', d.title)">
+            <AppIcon name="list" :size="18" />
+            <div style="min-width: 0">
+              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ d.title }}</div>
+              <div v-if="d.department" class="muted" style="font-size: 12px">{{ d.department }}</div>
+            </div>
+          </div>
+        </template>
+        <template v-if="searchResults.events.length">
+          <div class="search-group-title">Календарь</div>
+          <div v-for="ev in searchResults.events" :key="`ev${ev.id}`" class="search-result" @click="goToSection('calendar')">
+            <AppIcon name="calendar" :size="18" />
+            <div style="min-width: 0">
+              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ ev.title }}</div>
+              <div class="muted" style="font-size: 12px">{{ ev.startsOn }} · {{ ev.kind }}</div>
             </div>
           </div>
         </template>

@@ -1,6 +1,7 @@
 """Журнал регистрации корреспонденции: входящая/исходящая."""
 
 import datetime as dt
+import os
 
 from flask import jsonify, request
 from sqlalchemy import and_, or_
@@ -27,6 +28,11 @@ def _payload(r: CorrespondenceRecord) -> dict:
         "responsible": r.responsible,
         "executor": r.executor,
         "phone": r.phone,
+        # сканы письма: загрузка — correspondence.manage, просмотр — всем
+        "attachments": [{"id": f.id, "title": f.title, "fileName": f.file_name,
+                         "mimeType": f.mime_type, "size": f.size,
+                         "contentUrl": f"/api/documents/{f.id}/content"}
+                        for f in (r.files or [])],
     }
 
 
@@ -221,4 +227,55 @@ def delete_record(record_id):
               details={"direction": r.direction, "reg": r.reg_number})
     db.session.delete(r)
     db.session.commit()
+    return "", 204
+
+
+# --- Вложения записи журнала: сканы писем (correspondence.manage грузит, все смотрят) ---
+
+@correspondence_bp.route("/<int:record_id>/attachments", methods=["POST"])
+@require_capability("correspondence.manage")
+def upload_attachment(record_id):
+    from flask import session
+
+    from app.models import DocumentFile, User
+    from app.services import document_service
+
+    record = db.session.get(CorrespondenceRecord, record_id)
+    if record is None:
+        return jsonify(error="not_found", message="Запись не найдена"), 404
+    file = request.files.get("file")
+    if file is None or not file.filename:
+        return jsonify(error="invalid_request", message="Файл не передан"), 400
+    uid = session.get("user_id")
+    uploader = db.session.get(User, uid) if uid else None
+    try:
+        doc = document_service.save_document(
+            title=os.path.splitext(file.filename)[0],
+            file_name=file.filename,
+            content=file.read(),
+            category=f"Корреспонденция {record.reg_number}",
+            uploaded_by=uploader.login if uploader else None,
+        )
+    except document_service.DocumentStorageError as exc:
+        return jsonify(error="invalid_request", message=str(exc)), 400
+    doc.correspondence_id = record.id
+    db.session.commit()
+    audit.log("correspondence.attachment", "correspondence_record", record.id)
+    return jsonify(id=doc.id, title=doc.title, fileName=doc.file_name,
+                   mimeType=doc.mime_type, size=doc.size,
+                   contentUrl=f"/api/documents/{doc.id}/content"), 201
+
+
+@correspondence_bp.route("/attachments/<int:file_id>", methods=["DELETE"])
+@require_capability("correspondence.manage")
+def delete_attachment(file_id):
+    from app.models import DocumentFile
+
+    doc = db.session.get(DocumentFile, file_id)
+    if doc is None or doc.correspondence_id is None:
+        return jsonify(error="not_found", message="Вложение не найдено"), 404
+    db.session.delete(doc)
+    db.session.commit()
+    audit.log("correspondence.attachment_deleted", "correspondence_record",
+              doc.correspondence_id)
     return "", 204

@@ -548,7 +548,8 @@ def test_global_search_groups_and_limits(client):
     # короче 2 символов — все группы пустые
     res = client.get("/api/search", query_string={"q": "п"})
     data = res.get_json()
-    assert data == {"employees": [], "documents": [], "announcements": [], "correspondence": []}
+    assert data == {"employees": [], "policies": [], "files": [], "duties": [],
+                    "announcements": [], "correspondence": [], "events": []}
 
     # сотрудники: по ФИО, почте, телефону, отделу и должности
     data = client.get("/api/search", query_string={"q": "александров"}).get_json()
@@ -559,10 +560,14 @@ def test_global_search_groups_and_limits(client):
     data = client.get("/api/search", query_string={"q": "Юридическ"}).get_json()
     assert data["employees"], "поиск по названию отдела"
 
-    # документы: по названию, лимит 5 (регистр — как в данных, см. комментарий выше)
+    # положения: по названию, лимит 5 (регистр — как в данных, см. комментарий выше)
     data = client.get("/api/search", query_string={"q": "ОЛОЖЕНИЕ"}).get_json()
-    assert 1 <= len(data["documents"]) <= 5
-    assert all("title" in d and "actionStatus" in d for d in data["documents"])
+    assert 1 <= len(data["policies"]) <= 5
+    assert all("title" in d and "actionStatus" in d for d in data["policies"])
+
+    # обязанности: по названию и описанию
+    data = client.get("/api/search", query_string={"q": "кадров"}).get_json()
+    assert any("кадров" in d["title"].lower() for d in data["duties"])
 
     # извещения: по заголовку и тексту
     data = client.get("/api/search", query_string={"q": "егламент"}).get_json()
@@ -755,3 +760,43 @@ def test_employee_crud_and_visibility(client):
     # удаление
     assert client.delete(f"/api/employees/{eid}").status_code == 204
     assert client.get(f"/api/employees/{eid}").status_code == 404
+
+
+def test_correspondence_attachments(client):
+    """Вложения записи: загрузка (correspondence.manage), просмотр в карточке, удаление."""
+    import io
+
+    _login(client)
+    res = client.post("/api/correspondence", json={
+        "direction": "incoming", "regNumber": "700",
+        "regDate": "2026-12-06", "correspondent": "ООИ Вложения"})
+    rid = res.get_json()["id"]
+
+    # обычному пользователю загрузка запрещена
+    _login(client, "demo", "demo123")
+    data = {"file": (io.BytesIO("скан".encode()), "скан.png")}
+    assert client.post(f"/api/correspondence/{rid}/attachments", data=data,
+                       content_type="multipart/form-data").status_code == 403
+    _login(client)
+
+    res = client.post(f"/api/correspondence/{rid}/attachments",
+                      data={"file": (io.BytesIO("скан".encode()), "скан.png")},
+                      content_type="multipart/form-data")
+    assert res.status_code == 201
+    att = res.get_json()
+    assert att["contentUrl"] == f"/api/documents/{att['id']}/content"
+
+    # вложение видно в карточке записи
+    items = client.get("/api/correspondence", query_string={"q": "Вложения"}).get_json()["items"]
+    assert any(a["id"] == att["id"] for a in items[0]["attachments"])
+
+    # содержимое доступно аутентифицированным
+    content = client.get(att["contentUrl"])
+    assert content.status_code == 200 and content.data == "скан".encode()
+
+    # удаление вложения
+    assert client.delete(f"/api/correspondence/attachments/{att['id']}").status_code == 204
+    items = client.get("/api/correspondence", query_string={"q": "Вложения"}).get_json()["items"]
+    assert not items[0]["attachments"]
+
+    client.delete(f"/api/correspondence/{rid}")

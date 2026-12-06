@@ -312,9 +312,11 @@ class DocumentFile(db.Model):
     mime_type = db.Column(db.String(120), nullable=False, default="application/octet-stream")
     size = db.Column(db.Integer, nullable=False, default=0)
     policy_id = db.Column(db.Integer, db.ForeignKey("policy_documents.id"))
+    correspondence_id = db.Column(db.Integer, db.ForeignKey("correspondence_records.id"))
     blob_id = db.Column(db.Integer, db.ForeignKey("document_blobs.id"), nullable=False)
     uploaded_by = db.Column(db.String(160))
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
 
     blob = db.relationship("DocumentBlob", back_populates="files")
     policy = db.relationship("PolicyDocument", backref="files")
+    correspondence = db.relationship("CorrespondenceRecord", backref="files")

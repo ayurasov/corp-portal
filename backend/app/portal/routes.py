@@ -172,13 +172,19 @@ def list_employees():
 @portal_bp.route("/search", methods=["GET"])
 @login_required
 def global_search():
-    """Глобальный поиск топбара (фаза 12): сотрудники, положения, извещения,
-    корреспонденция — группами по 5. Реестр положений и журнал корреспонденции
-    видны всем аутентифицированным (как в своих разделах), фокус-группы
-    ограничивают только файлы положений, не записи реестра."""
+    """Глобальный поиск топбара: сотрудники, положения, файлы библиотеки,
+    обязанности, извещения, корреспонденция, календарь — группами по 5.
+    Реестры и журнал видны всем аутентифицированным (как в своих разделах);
+    фокус-группы ограничивают только файлы положений — файлы библиотеки
+    дополнительно прогоняются через can_see_document."""
+    from app.models import CalendarEvent, DocumentFile
+    from app.services.document_service import can_see_document
+
     q = (request.args.get("q") or "").strip()
+    empty = jsonify(employees=[], policies=[], files=[], duties=[],
+                    announcements=[], correspondence=[], events=[])
     if len(q) < 2:
-        return jsonify(employees=[], documents=[], announcements=[], correspondence=[])
+        return empty
     like = f"%{q}%"
 
     employees = (Employee.query.filter_by(is_active=True)
@@ -190,11 +196,35 @@ def global_search():
                              Position.name.ilike(like)))
                  .order_by(Employee.full_name).limit(5).all())
 
-    documents = (PolicyDocument.query
-                 .filter(or_(PolicyDocument.title.ilike(like),
-                             PolicyDocument.number.ilike(like),
-                             PolicyDocument.section.ilike(like)))
-                 .order_by(PolicyDocument.title).limit(5).all())
+    policies = (PolicyDocument.query
+                .filter(or_(PolicyDocument.title.ilike(like),
+                            PolicyDocument.number.ilike(like),
+                            PolicyDocument.section.ilike(like)))
+                .order_by(PolicyDocument.title).limit(5).all())
+
+    from flask import session
+
+    from app.models import User
+    uid = session.get("user_id")
+    user = db.session.get(User, uid) if uid else None
+    files = []
+    for d in (DocumentFile.query
+              .filter(or_(DocumentFile.title.ilike(like),
+                          DocumentFile.file_name.ilike(like),
+                          DocumentFile.category.ilike(like)))
+              .order_by(DocumentFile.created_at.desc()).limit(30).all()):
+        if can_see_document(user, d):
+            files.append({"id": d.id, "title": d.title, "fileName": d.file_name,
+                          "mimeType": d.mime_type,
+                          "contentUrl": f"/api/documents/{d.id}/content"})
+        if len(files) == 5:
+            break
+
+    duties = (Duty.query
+              .filter(or_(Duty.title.ilike(like),
+                          Duty.description.ilike(like),
+                          Duty.responsible_position.ilike(like)))
+              .order_by(Duty.title).limit(5).all())
 
     announcements = (Announcement.query
                      .filter(or_(Announcement.title.ilike(like),
@@ -207,15 +237,23 @@ def global_search():
                                   CorrespondenceRecord.reg_number.ilike(like)))
                       .order_by(CorrespondenceRecord.reg_date.desc()).limit(5).all())
 
+    events = (CalendarEvent.query
+              .filter(or_(CalendarEvent.title.ilike(like),
+                          CalendarEvent.description.ilike(like)))
+              .order_by(CalendarEvent.starts_on).limit(5).all())
+
     return jsonify(
         employees=[{"id": e.id, "fullName": e.full_name,
                     "position": e.position.name if e.position else None,
                     "department": e.department.name if e.department else None,
                     "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None}
                    for e in employees],
-        documents=[{"id": p.id, "title": p.title, "docType": p.doc_type,
-                    "number": p.number, "actionStatus": p.action_status}
-                   for p in documents],
+        policies=[{"id": p.id, "title": p.title, "docType": p.doc_type,
+                   "number": p.number, "actionStatus": p.action_status}
+                  for p in policies],
+        files=files,
+        duties=[{"id": d.id, "title": d.title, "department": d.department_name}
+                for d in duties],
         announcements=[{"id": a.id, "title": a.title,
                         "publishedAt": a.published_at.isoformat()}
                        for a in announcements],
@@ -223,6 +261,9 @@ def global_search():
                          "regDate": r.reg_date.isoformat(), "correspondent": r.correspondent,
                          "subject": r.subject}
                         for r in correspondence],
+        events=[{"id": ev.id, "title": ev.title, "kind": ev.kind,
+                 "startsOn": ev.starts_on.isoformat()}
+                for ev in events],
     )
 
 

@@ -1,12 +1,23 @@
 <script setup>
 /** Журнал аудита: кто и когда менял сущности портала. */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
+import SortTh from '../common/SortTh.vue'
+import { useTableSort } from '../../utils/tableSort'
 import EmptyState from '../common/EmptyState.vue'
 import { repo } from '../../repositories'
 
 const events = ref([])
+
+// сортировка по клику на заголовок
+const { sortBy, sortDir, toggle, apply } = useTableSort('ts', 'desc')
+const sortedEvents = computed(() => apply(events.value, {
+  ts: (e) => e.ts || e.createdAt,
+  action: (e) => e.action,
+  who: (e) => e.who || e.userLogin,
+  object: (e) => e.object,
+}))
 const action = ref('')
 
 const ACTION_LABELS = {
@@ -62,15 +73,15 @@ function label(a) {
     <table v-else class="grid">
       <thead>
         <tr>
-          <th>Время</th>
-          <th>Действие</th>
-          <th>Кто</th>
-          <th>Объект</th>
+          <SortTh label="Время" :active="sortBy === 'ts'" :dir="sortDir" @sort="toggle('ts')" />
+          <SortTh label="Действие" :active="sortBy === 'action'" :dir="sortDir" @sort="toggle('action')" />
+          <SortTh label="Кто" :active="sortBy === 'who'" :dir="sortDir" @sort="toggle('who')" />
+          <SortTh label="Объект" :active="sortBy === 'object'" :dir="sortDir" @sort="toggle('object')" />
           <th>Детали</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="e in events" :key="e.id">
+        <tr v-for="e in sortedEvents" :key="e.id">
           <td class="muted" style="white-space: nowrap">{{ fmt(e.at) }}</td>
           <td><span class="tag">{{ label(e.action) }}</span></td>
           <td style="font-weight: 600">{{ e.actorLogin || '—' }}</td>

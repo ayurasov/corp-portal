@@ -41,6 +41,8 @@ const mockRepo = {
     await delay()
     return { items: mockAnnouncements }
   },
+  async uploadCorrespondenceAttachment() { await delay(); return { id: 1 } },
+  async deleteCorrespondenceAttachment() { await delay(); return null },
   async createEmployee() { await delay(); return { id: 1 } },
   async updateEmployee() { await delay(); return null },
   async deleteEmployee() { await delay(); return null },
@@ -95,11 +97,15 @@ const mockRepo = {
     return {
       employees: mockEmployees.filter((e) => has(e.fullName, e.department, e.position, e.email)).slice(0, 5)
         .map((e) => ({ id: e.id, fullName: e.fullName, position: e.position, department: e.department, photoUrl: e.photoUrl || null })),
-      documents: mockPolicies.filter((p) => has(p.title, p.number, p.section)).slice(0, 5)
+      policies: mockPolicies.filter((p) => has(p.title, p.number, p.section)).slice(0, 5)
         .map((p) => ({ id: p.id, title: p.title, docType: p.docType, number: p.number, actionStatus: p.actionStatus })),
+      files: [],
+      duties: mockDuties.filter((d) => has(d.title, d.description)).slice(0, 5)
+        .map((d) => ({ id: d.id, title: d.title, department: d.department })),
       announcements: mockAnnouncements.filter((a) => has(a.title, a.body)).slice(0, 5)
         .map((a) => ({ id: a.id, title: a.title, publishedAt: a.publishedAt })),
       correspondence: [],
+      events: [],
     }
   },
   async employees(params = {}) {
@@ -210,6 +216,8 @@ const httpRepo = {
   deletePosition: (id) => http.delete(`/positions/${id}`),
   correspondence: (params) => http.get('/correspondence', params),
   nextCorrespondenceNumber: (direction) => http.get('/correspondence/next-number', { direction }),
+  uploadCorrespondenceAttachment: (id, fd) => http.postForm(`/correspondence/${id}/attachments`, fd),
+  deleteCorrespondenceAttachment: (fileId) => http.delete(`/correspondence/attachments/${fileId}`),
   createCorrespondence: (payload) => http.post('/correspondence', payload),
   deleteCorrespondence: (id) => http.delete(`/correspondence/${id}`),
   calendarEvents: (month) => http.get('/calendar', { month }),

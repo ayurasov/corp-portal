@@ -4,6 +4,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import SortTh from '../components/common/SortTh.vue'
+import { useTableSort } from '../utils/tableSort'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import ModalBase from '../components/common/ModalBase.vue'
@@ -105,6 +107,14 @@ function openPreview(d) {
   preview.value = { doc: d, kind: d.mimeType === 'application/pdf' ? 'pdf' : 'image' }
 }
 
+// сортировка внутри категории по клику на заголовок
+const { sortBy, sortDir, toggle, apply } = useTableSort('createdAt', 'desc')
+const sortRows = (list) => apply(list, {
+  title: (d) => d.title,
+  size: (d) => d.size,
+  createdAt: (d) => d.createdAt,
+})
+
 const grouped = computed(() => {
   const map = new Map()
   for (const d of portal.documents) {
@@ -152,14 +162,14 @@ const grouped = computed(() => {
         <thead>
           <tr>
             <th style="width: 70px">Тип</th>
-            <th>Название</th>
-            <th>Размер</th>
-            <th>Дата</th>
+            <SortTh label="Название" :active="sortBy === 'title'" :dir="sortDir" @sort="toggle('title')" />
+            <SortTh label="Размер" :active="sortBy === 'size'" :dir="sortDir" @sort="toggle('size')" />
+            <SortTh label="Дата" :active="sortBy === 'createdAt'" :dir="sortDir" @sort="toggle('createdAt')" />
             <th style="width: 110px"></th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="d in list" :key="d.id">
+          <tr v-for="d in sortRows(list)" :key="d.id">
             <td><span class="badge" :class="extClass(d.fileName)">{{ (d.fileName.split('.').pop() || '').toUpperCase() }}</span></td>
             <td>
               <div style="font-weight: 600">{{ d.title }}</div>
