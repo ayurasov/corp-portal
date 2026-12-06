@@ -58,5 +58,36 @@ services:
     depends_on:
       - backend
 
+  # Ежедневный дамп БД в 03:00 UTC с ротацией (паттерн todo-planner)
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-corp_portal}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-corp_portal}
+      PGDATABASE: ${POSTGRES_DB:-corp_portal}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - db_backups:/backups
+    entrypoint: >
+      sh -c "
+      echo 'Corp Portal backup sidecar started.';
+      while true; do
+        NOW_HOUR=$$(date -u +%H);
+        NOW_MIN=$$(date -u +%M);
+        if [ \"$$NOW_HOUR\" = '03' ] && [ \"$$NOW_MIN\" = '00' ]; then
+          FILE=/backups/corp_portal_$$(date -u +%Y%m%dT%H%M%SZ).dump;
+          pg_dump -Fc -f \"$$FILE\" && echo '[backup] done' || echo '[backup] FAILED';
+          find /backups -name '*.dump' -mtime +$$BACKUP_RETENTION_DAYS -delete;
+        fi;
+        sleep 60;
+      done
+      "
+
 volumes:
   db_data:
+  db_backups:
