@@ -1,11 +1,12 @@
 """Данные портала: извещения, сотрудники, реестры, справочники."""
 
+import datetime as dt
 import os
 
 from flask import current_app, jsonify, request, send_from_directory
 from sqlalchemy import or_
 
-from app.auth.security import admin_required, login_required
+from app.auth.security import admin_required, current_user_id, login_required
 from app.services import audit, notification_service
 from app.services.permission_service import require_capability
 from app.extensions import db
@@ -29,6 +30,7 @@ def _employee_payload(e: Employee) -> dict:
         "location": e.location,
         "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None,
         "workFormat": work_format_of(e.work_mode),
+        "isActive": e.is_active,
     }
 
 
@@ -138,11 +140,17 @@ def delete_announcement(announcement_id):
 @portal_bp.route("/employees", methods=["GET"])
 @login_required
 def list_employees():
+    from app.services.permission_service import has_capability
+
     q = (request.args.get("q") or "").strip()
     department = (request.args.get("department") or "").strip()
     location = (request.args.get("location") or "").strip()
     work_format = (request.args.get("workFormat") or "").strip()
-    query = Employee.query.filter_by(is_active=True)
+    include_inactive = (request.args.get("includeInactive") or "").strip() in ("1", "true")
+    query = Employee.query
+    # скрытые сотрудники видны только управляющим структурой
+    if not (include_inactive and has_capability(current_user_id(), "org.manage")):
+        query = query.filter_by(is_active=True)
     if q:
         like = f"%{q}%"
         query = query.filter(or_(Employee.full_name.ilike(like),
@@ -225,6 +233,147 @@ def get_employee(employee_id):
     if e is None:
         return jsonify(error="not_found", message="Сотрудник не найден"), 404
     return jsonify(_employee_payload(e))
+
+
+# --- Управление сотрудниками (org.manage): создание, изменение, скрытие, удаление ---
+
+def _resolve_position(name: str):
+    name = name.strip()
+    # lower() SQLite не умеет кириллицу — сравниваем на стороне Python
+    position = next((p for p in Position.query.all()
+                     if (p.name or "").lower() == name.lower()), None)
+    if position is None:
+        position = Position(name=name)
+        db.session.add(position)
+        db.session.flush()
+    return position
+
+
+def _apply_employee_fields(e: Employee, data: dict) -> str | None:
+    """Заполняет поля из payload; возвращает текст ошибки или None."""
+    if "fullName" in data:
+        full_name = (data.get("fullName") or "").strip()
+        if not full_name or len(full_name) > 160:
+            return "ФИО: от 1 до 160 символов"
+        e.full_name = full_name
+    if "department" in data:
+        dept_name = (data.get("department") or "").strip()
+        e.department_id = None
+        if dept_name:
+            department = next((d for d in Department.query.all()
+                               if (d.name or "").lower() == dept_name.lower()), None)
+            if department is None:
+                return f"Подразделение «{dept_name}» не найдено"
+            e.department_id = department.id
+    if "position" in data:
+        pos_name = (data.get("position") or "").strip()
+        e.position_id = None
+        if pos_name:
+            if len(pos_name) > 160:
+                return "Должность: не длиннее 160 символов"
+            e.position_id = _resolve_position(pos_name).id
+    for field, column, limit in (("email", "email", 160), ("phone", "phone", 48),
+                                 ("phoneExt", "phone_ext", 16), ("telegram", "telegram", 64),
+                                 ("workMode", "work_mode", 80), ("location", "location", 120)):
+        if field in data:
+            value = (data.get(field) or "").strip()
+            if len(value) > limit:
+                return f"{field}: не длиннее {limit} символов"
+            setattr(e, column, value or None)
+    if "birthDate" in data:
+        raw = (data.get("birthDate") or "").strip()
+        if not raw:
+            e.birth_date = None
+        else:
+            try:
+                e.birth_date = dt.date.fromisoformat(raw[:10])
+            except ValueError:
+                return "Дата рождения: ГГГГ-ММ-ДД"
+    if "isActive" in data:
+        e.is_active = bool(data.get("isActive"))
+    return None
+
+
+@portal_bp.route("/employees", methods=["POST"])
+@require_capability("org.manage")
+def create_employee():
+    data = request.get_json(silent=True) or {}
+    if not (data.get("fullName") or "").strip():
+        return jsonify(error="invalid_request", message="ФИО обязательно"), 400
+    e = Employee(full_name=data["fullName"].strip()[:160])
+    error = _apply_employee_fields(e, data)
+    if error:
+        return jsonify(error="invalid_request", message=error), 400
+    db.session.add(e)
+    db.session.commit()
+    audit.log("employee.created", "employee", e.id)
+    return jsonify(_employee_payload(e)), 201
+
+
+@portal_bp.route("/employees/<int:employee_id>", methods=["PATCH"])
+@require_capability("org.manage")
+def update_employee(employee_id):
+    e = db.session.get(Employee, employee_id)
+    if e is None:
+        return jsonify(error="not_found", message="Сотрудник не найден"), 404
+    data = request.get_json(silent=True) or {}
+    error = _apply_employee_fields(e, data)
+    if error:
+        return jsonify(error="invalid_request", message=error), 400
+    db.session.commit()
+    audit.log("employee.updated", "employee", e.id)
+    return jsonify(_employee_payload(e))
+
+
+@portal_bp.route("/employees/<int:employee_id>/photo", methods=["POST"])
+@require_capability("org.manage")
+def upload_employee_photo(employee_id):
+    import uuid
+
+    from werkzeug.utils import secure_filename
+
+    e = db.session.get(Employee, employee_id)
+    if e is None:
+        return jsonify(error="not_found", message="Сотрудник не найден"), 404
+    file = request.files.get("photo")
+    if file is None or not file.filename:
+        return jsonify(error="invalid_request", message="Файл фото не передан"), 400
+    if not file.mimetype.startswith("image/"):
+        return jsonify(error="invalid_request", message="Только изображения"), 400
+    photos_dir = current_app.config["PHOTOS_DIR"]
+    os.makedirs(photos_dir, exist_ok=True)
+    ext = ".jpg"
+    if file.mimetype == "image/png":
+        ext = ".png"
+    name = f"emp_{employee_id}_{uuid.uuid4().hex[:8]}{ext}"
+    file.save(os.path.join(photos_dir, secure_filename(name)))
+    if e.photo_file:
+        old = os.path.join(photos_dir, e.photo_file)
+        if os.path.isfile(old):
+            os.remove(old)
+    e.photo_file = name
+    db.session.commit()
+    audit.log("employee.photo", "employee", e.id)
+    return jsonify(photoUrl=f"/api/photos/{e.id}.jpg"), 201
+
+
+@portal_bp.route("/employees/<int:employee_id>", methods=["DELETE"])
+@require_capability("org.manage")
+def delete_employee(employee_id):
+    e = db.session.get(Employee, employee_id)
+    if e is None:
+        return jsonify(error="not_found", message="Сотрудник не найден"), 404
+    if e.user:
+        return jsonify(error="invalid_request",
+                       message="К сотруднику привязана учётная запись — сначала отвяжите её"), 409
+    if e.photo_file:
+        old = os.path.join(current_app.config["PHOTOS_DIR"], e.photo_file)
+        if os.path.isfile(old):
+            os.remove(old)
+    db.session.delete(e)
+    db.session.commit()
+    audit.log("employee.deleted", "employee", employee_id)
+    return "", 204
 
 
 def _csv_response(rows, headers, file_name):

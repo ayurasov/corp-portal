@@ -41,6 +41,9 @@ const mockRepo = {
     await delay()
     return { items: mockAnnouncements }
   },
+  async createEmployee() { await delay(); return { id: 1 } },
+  async updateEmployee() { await delay(); return null },
+  async deleteEmployee() { await delay(); return null },
   async setupStatus() {
     await delay()
     return { configured: true, orgName: 'Компания', ldapEnabled: false, ldapLoginHint: '' }
@@ -176,6 +179,9 @@ const httpRepo = {
   deleteAnnouncement: (id) => http.delete(`/announcements/${id}`),
   employees: (params) => http.get('/employees', params),
   search: (q) => http.get('/search', { q }),
+  createEmployee: (payload) => http.post('/employees', payload),
+  updateEmployee: (id, payload) => http.patch(`/employees/${id}`, payload),
+  deleteEmployee: (id) => http.delete(`/employees/${id}`),
   dashboard: () => http.get('/dashboard'),
   setupStatus: () => http.get('/setup/status'),
   runSetup: (payload) => http.post('/setup/wizard', payload),

@@ -8,13 +8,25 @@ import AppIcon from '../components/common/AppIcon.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import SearchMultiSelect from '../components/common/SearchMultiSelect.vue'
 import ViewModeToggle from '../components/common/ViewModeToggle.vue'
+import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmployeeAvatar from '../components/employees/EmployeeAvatar.vue'
+import EmployeeEditModal from '../components/employees/EmployeeEditModal.vue'
+import { repo } from '../repositories'
+import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
+import { useToastStore } from '../stores/toastStore'
 import { useUiStore } from '../stores/uiStore'
 
 const portal = usePortalStore()
 const ui = useUiStore()
+const auth = useAuthStore()
+const toast = useToastStore()
 const route = useRoute()
+
+// Управление каталогом (org.manage): создание, изменение, скрытие, удаление
+const editTarget = ref(null)   // null | {} | employee
+const deleteTarget = ref(null)
+const showHidden = ref(false)
 
 const q = ref('')
 const departments = ref([])
@@ -59,7 +71,32 @@ async function reload() {
     department: departments.value.length === 1 ? departments.value[0] : undefined,
     location: location.value || undefined,
     workFormat: workFormat.value || undefined,
+    includeInactive: showHidden.value ? 1 : undefined,
   })
+}
+watch(showHidden, reload)
+
+async function toggleHidden(e) {
+  try {
+    await repo.updateEmployee(e.id, { isActive: !e.isActive })
+    await reload()
+    toast.push(e.isActive ? 'Сотрудник вернулся в каталог' : 'Сотрудник скрыт из каталога')
+  } catch (err) {
+    toast.push(err.payload?.message || 'Не удалось изменить видимость', 'error')
+  }
+}
+
+async function confirmDelete() {
+  const id = deleteTarget.value.id
+  const name = deleteTarget.value.fullName
+  deleteTarget.value = null
+  try {
+    await repo.deleteEmployee(id)
+    await reload()
+    toast.push(`«${name}» удалён`)
+  } catch (err) {
+    toast.push(err.payload?.message || 'Не удалось удалить', 'error')
+  }
 }
 
 // при мультиселекте бэкенд фильтрует по одному отделу — остальные фильтруем локально
@@ -111,6 +148,9 @@ const formatTag = (value) => {
       <div class="view-subtitle">Справочник организации: {{ filtered.length }} чел.</div>
     </div>
     <div style="display: flex; gap: 8px; align-items: center">
+      <button v-if="auth.can('org.manage')" class="btn btn-primary" type="button" @click="editTarget = {}">
+        <AppIcon name="plus" :size="14" /> Добавить
+      </button>
       <a class="btn" href="/api/employees/export" download style="text-decoration: none">
         <AppIcon name="download" :size="14" /> CSV
       </a>
@@ -135,6 +175,10 @@ const formatTag = (value) => {
     <label class="grouping-toggle" title="Группировать карточки по службам">
       <input v-model="grouping" type="checkbox">
       <span>По службам</span>
+    </label>
+    <label v-if="auth.can('org.manage')" class="grouping-toggle" title="Показать скрытых сотрудников">
+      <input v-model="showHidden" type="checkbox">
+      <span>Скрытые</span>
     </label>
     <span class="muted" style="font-size: 12.5px">показано {{ filtered.length }} из {{ portal.employees.length }}</span>
   </div>
@@ -161,13 +205,21 @@ const formatTag = (value) => {
         >
           <EmployeeAvatar :full-name="e.fullName" :photo-url="e.photoUrl" />
           <div class="employee-card-body">
-            <div class="employee-name">{{ e.fullName }}</div>
+            <div class="employee-name">
+              {{ e.fullName }}
+              <span v-if="!e.isActive" class="tag" style="margin-left: 4px">скрыт</span>
+            </div>
             <div class="employee-meta">{{ e.position || '—' }}</div>
             <div v-if="!dept && e.department" class="employee-meta">{{ e.department }}</div>
             <div class="employee-meta" style="display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap">
               <span v-if="e.phoneExt"><AppIcon name="phone" :size="11" /> вн. {{ e.phoneExt }}</span>
               <span v-if="formatTag(e.workFormat)" class="tag" style="font-size: 11px">{{ formatTag(e.workFormat) }}</span>
               <span v-if="e.location" class="muted" style="font-size: 11px">{{ e.location }}</span>
+            </div>
+            <div v-if="auth.can('org.manage')" class="employee-card-actions" @click.stop>
+              <button class="btn btn-sm btn-ghost" type="button" title="Изменить" @click="editTarget = e"><AppIcon name="edit" :size="12" /></button>
+              <button class="btn btn-sm btn-ghost" type="button" :title="e.isActive ? 'Скрыть из каталога' : 'Вернуть в каталог'" @click="toggleHidden(e)"><AppIcon :name="e.isActive ? 'moon' : 'sun'" :size="12" /></button>
+              <button class="btn btn-sm btn-ghost" type="button" title="Удалить" @click="deleteTarget = e"><AppIcon name="trash" :size="12" /></button>
             </div>
           </div>
         </div>
@@ -190,6 +242,7 @@ const formatTag = (value) => {
           <th>Почта</th>
           <th>Формат</th>
           <th>Город</th>
+          <th v-if="auth.can('org.manage')" style="width: 120px"></th>
         </tr>
       </thead>
       <tbody>
@@ -201,11 +254,44 @@ const formatTag = (value) => {
           <td>{{ e.phoneExt || '—' }}</td>
           <td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis">{{ e.email || '—' }}</td>
           <td><span v-if="formatTag(e.workFormat)" class="tag" style="font-size: 11px">{{ formatTag(e.workFormat) }}</span><template v-else>—</template></td>
-          <td class="muted">{{ e.location || '—' }}</td>
+          <td class="muted">
+            {{ e.location || '—' }}
+            <span v-if="!e.isActive" class="tag" style="margin-left: 4px">скрыт</span>
+          </td>
+          <td v-if="auth.can('org.manage')" @click.stop>
+            <div style="display: flex; gap: 4px; justify-content: flex-end">
+              <button class="btn btn-sm btn-ghost" type="button" title="Изменить" @click="editTarget = e"><AppIcon name="edit" :size="12" /></button>
+              <button class="btn btn-sm btn-ghost" type="button" :title="e.isActive ? 'Скрыть из каталога' : 'Вернуть в каталог'" @click="toggleHidden(e)"><AppIcon :name="e.isActive ? 'moon' : 'sun'" :size="12" /></button>
+              <button class="btn btn-sm btn-ghost" type="button" title="Удалить" @click="deleteTarget = e"><AppIcon name="trash" :size="12" /></button>
+            </div>
+          </td>
         </tr>
       </tbody>
     </table>
   </div>
+  <EmployeeEditModal
+    v-if="editTarget"
+    :employee="editTarget.id ? editTarget : null"
+    @close="editTarget = null"
+    @saved="reload"
+  />
+
+  <ConfirmModal
+    v-if="deleteTarget"
+    title="Удалить сотрудника?"
+    :message="`«${deleteTarget.fullName}» будет удалён безвозвратно. Если сотрудник вернётся — придётся создать карточку заново. Возможно, лучше просто скрыть его из каталога.`"
+    confirm-text="Удалить"
+    danger
+    @confirm="confirmDelete"
+    @cancel="deleteTarget = null"
+  />
+
+  <datalist id="e-depts">
+    <option v-for="d in portal.directories.departments" :key="d.id" :value="d.name" />
+  </datalist>
+  <datalist id="e-poss">
+    <option v-for="p in portal.directories.positions" :key="p.id" :value="p.name" />
+  </datalist>
 </template>
 
 <style scoped>
@@ -220,6 +306,14 @@ const formatTag = (value) => {
   white-space: nowrap;
 }
 .grouping-toggle input { accent-color: var(--color-primary); }
+.employee-card-actions {
+  display: flex;
+  gap: 2px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.employee-card:hover .employee-card-actions { opacity: 1; }
 .group-title-click {
   display: flex;
   align-items: center;

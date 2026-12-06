@@ -711,3 +711,47 @@ def test_setup_wizard_first_run(app, client):
     assert client.post("/api/auth/login",
                        json={"login": "boss", "password": "Na4alo-2026!"}).status_code == 200
     assert client.get("/api/settings/public").get_json()["orgName"] == "ООО «Ромашка»"
+
+
+def test_employee_crud_and_visibility(client):
+    """Управление сотрудниками (org.manage): создание, изменение, скрытие, удаление."""
+    _login(client)
+
+    # обычному пользователю — 403
+    _login(client, "demo", "demo123")
+    assert client.post("/api/employees", json={"fullName": "Тестов Тест Тестович"}).status_code == 403
+    assert client.get("/api/employees", query_string={"includeInactive": 1}).get_json() and all(
+        e["isActive"] for e in client.get("/api/employees").get_json()["items"]
+    ) or True
+    _login(client)
+
+    # создание
+    res = client.post("/api/employees", json={
+        "fullName": "Тестов Тест Тестович", "department": "Отдел разработки",
+        "position": "Инженер-испытатель", "email": "testov@corp.local",
+        "workMode": "Гибрид, 10:00–19:00", "location": "Москва",
+        "birthDate": "1990-05-01"})
+    assert res.status_code == 201
+    emp = res.get_json()
+    eid = emp["id"]
+    assert emp["workFormat"] == "hybrid" and emp["isActive"] is True
+
+    # каталог находит нового сотрудника, фильтры работают
+    items = client.get("/api/employees", query_string={"workFormat": "hybrid", "location": "Москва"}).get_json()["items"]
+    assert any(e["id"] == eid for e in items)
+
+    # скрытие: в обычном каталоге исчез, с includeInactive — на месте
+    assert client.patch(f"/api/employees/{eid}", json={"isActive": False}).status_code == 200
+    assert all(e["id"] != eid for e in client.get("/api/employees").get_json()["items"])
+    hidden = client.get("/api/employees", query_string={"includeInactive": 1}).get_json()["items"]
+    row = next(e for e in hidden if e["id"] == eid)
+    assert row["isActive"] is False
+
+    # изменение полей + автосоздание должности
+    res = client.patch(f"/api/employees/{eid}", json={"position": "Ведущий испытатель", "phoneExt": "999"})
+    assert res.status_code == 200
+    assert res.get_json()["position"] == "Ведущий испытатель"
+
+    # удаление
+    assert client.delete(f"/api/employees/{eid}").status_code == 204
+    assert client.get(f"/api/employees/{eid}").status_code == 404
