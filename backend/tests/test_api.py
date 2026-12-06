@@ -621,3 +621,47 @@ def test_correspondence_cursor_pagination(client):
     # мусорный курсор и плохой pageSize — 400
     assert client.get("/api/correspondence", query_string={"cursor": "мусор"}).status_code == 400
     assert client.get("/api/correspondence", query_string={"pageSize": "много"}).status_code == 400
+
+
+def test_dashboard_aggregates(client):
+    """Фаза 13: дашборд — люди, документы, корреспонденция, календарь в одном ответе."""
+    import datetime as dt
+
+    from app.models import CalendarEvent
+
+    _login(client)
+    with client.application.app_context():
+        _db.session.add(CalendarEvent(title="Отпуск тест", kind="vacation",
+                                      starts_on=dt.date.today() + dt.timedelta(days=5),
+                                      ends_on=dt.date.today() + dt.timedelta(days=10)))
+        _db.session.commit()
+
+    res = client.get("/api/dashboard")
+    assert res.status_code == 200
+    data = res.get_json()
+    people = data["people"]
+    assert people["total"] == 11  # сид-каталог
+    assert sum(people["byDepartment"].values()) == people["total"]
+    assert people["workModes"]
+    # документы: типы со счётчиками статусов
+    assert data["documents"]
+    all_statuses = {s for by_type in data["documents"].values() for s in by_type}
+    assert all_statuses  # хотя бы «ДЕЙСТВУЕТ»/«НЕ ДЕЙСТВУЕТ»
+    # корреспонденция: 12 месяцев, ряды входящей/исходящей
+    assert len(data["correspondence"]["months"]) == 12
+    first_month = data["correspondence"]["months"][0]
+    assert first_month in data["correspondence"]["series"]
+    # календарь: отпуск в горизонте 30 дней учтён
+    assert data["calendar"]["vacationsNext30"] >= 1
+    assert client.get("/api/dashboard").status_code == 200  # повторный вызов стабилен
+
+    # выгрузка сводки CSV
+    res = client.get("/api/dashboard/export")
+    assert res.status_code == 200
+    assert res.mimetype == "text/csv"
+    text = res.get_data(as_text=True)
+    assert "Служба" in text and "Режим работы" in text and "Корреспонденция" in text
+    assert text.startswith("\ufeff")  # BOM для Excel
+
+    # без аутентификации — 401
+    assert client.application.test_client().get("/api/dashboard").status_code == 401

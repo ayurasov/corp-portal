@@ -41,6 +41,40 @@ const mockRepo = {
     await delay()
     return { items: mockAnnouncements }
   },
+  async dashboard() {
+    await delay()
+    const byDepartment = {}
+    const workModes = {}
+    for (const e of mockEmployees) {
+      byDepartment[e.department] = (byDepartment[e.department] || 0) + 1
+      const mode = e.workMode || 'не указан'
+      workModes[mode] = (workModes[mode] || 0) + 1
+    }
+    const documents = {}
+    for (const p of mockPolicies) {
+      documents[p.docType] = documents[p.docType] || {}
+      documents[p.docType][p.actionStatus] = (documents[p.docType][p.actionStatus] || 0) + 1
+    }
+    const months = []
+    const now = new Date()
+    for (let back = 11; back >= 0; back -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - back, 1)
+      months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+    }
+    const series = Object.fromEntries(months.map((m) => [m, { incoming: 0, outgoing: 0 }]))
+    for (let i = 0; i < months.length; i += 1) {
+      series[months[i]].incoming = 8 + ((i * 7) % 23)
+      series[months[i]].outgoing = 5 + ((i * 5) % 17)
+    }
+    return {
+      generatedAt: now.toISOString(),
+      people: { total: mockEmployees.length, byDepartment, workModes, locations: {} },
+      documents,
+      correspondence: { months, series },
+      calendar: { vacationsNext30: 3, holidaysNext30: 1 },
+      announcements30d: mockAnnouncements.length,
+    }
+  },
   async search(q) {
     await delay()
     const norm = (v) => (v === null || v === undefined ? '' : String(v)).toLowerCase()

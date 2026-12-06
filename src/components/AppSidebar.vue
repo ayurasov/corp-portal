@@ -23,6 +23,7 @@ const sections = [
       { name: 'policies', label: 'Внутренняя политика', icon: 'clipboard' },
       { name: 'duties', label: 'Обязанности', icon: 'list' },
       { name: 'products', label: 'Продукты', icon: 'layers' },
+      { name: 'analytics', label: 'Аналитика', icon: 'grid' },
     ],
   },
 ]
