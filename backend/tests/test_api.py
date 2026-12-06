@@ -289,6 +289,42 @@ def test_correspondence_journal(client):
     assert client.delete(f"/api/correspondence/{rid}").status_code == 204
 
 
+def test_vacation_push_and_exports(client):
+    _login(client)
+    # ключ со скоупом calendar.write
+    res = client.post("/api/integrations/keys", json={
+        "name": "Планировщик отпусков", "app": "vacation-planner",
+        "scopes": ["calendar.write"],
+    })
+    token = res.get_json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    payload = {"vacations": [
+        {"externalId": "vp-1", "employeeName": "Иванов И. И.",
+         "startsOn": "2026-12-20", "endsOn": "2026-12-31"},
+        {"externalId": "vp-2", "employeeName": "", "startsOn": "2026-12-01"},  # битая
+    ]}
+    res = client.post("/api/integrations/v1/vacations", headers=headers, json=payload)
+    assert res.status_code == 200
+    assert res.get_json()["created"] == 1 and res.get_json()["skipped"] == 1
+
+    # повторная отправка — обновление, не дубль
+    res = client.post("/api/integrations/v1/vacations", headers=headers, json=payload)
+    assert res.get_json()["updated"] == 1 and res.get_json()["created"] == 0
+
+    res = client.get("/api/calendar", query_string={"month": "2026-12"})
+    vacations = [e for e in res.get_json()["events"] if e["kind"] == "vacation"]
+    assert len(vacations) == 1 and "Иванов" in vacations[0]["title"]
+
+    # экспорты
+    res = client.get("/api/employees/export")
+    assert res.status_code == 200 and res.data.startswith("\ufeff".encode())
+    res = client.get("/api/correspondence/export", query_string={"direction": "incoming"})
+    assert res.status_code == 200
+    res = client.get("/api/documents/export")
+    assert res.status_code == 200
+
+
 def test_notifications_flow(client):
     # новое извещение → уведомление активным пользователям
     _login(client)

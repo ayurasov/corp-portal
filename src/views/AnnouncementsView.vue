@@ -1,11 +1,12 @@
 <script setup>
 /** Извещения: лента + редактирование для администратора. */
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import ModalBase from '../components/common/ModalBase.vue'
+import RichText from '../components/common/RichText.vue'
 import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
 import { useToastStore } from '../stores/toastStore'
@@ -20,6 +21,30 @@ const form = ref({ id: null, title: '', body: '', isImportant: false })
 const saving = ref(false)
 
 onMounted(() => portal.fetchAnnouncements())
+
+const bodyInput = ref(null)
+
+function wrap(before, after = before, placeholder = 'текст') {
+  const el = bodyInput.value
+  if (!el) return
+  const { selectionStart: s, selectionEnd: e, value } = el
+  const selected = value.slice(s, e)
+  form.value.body = value.slice(0, s) + before + (selected || placeholder) + after + value.slice(e)
+  nextTick(() => {
+    el.focus()
+    el.selectionStart = s + before.length
+    el.selectionEnd = s + before.length + (selected || placeholder).length
+  })
+}
+
+function insertLine(prefix) {
+  const el = bodyInput.value
+  if (!el) return
+  const { selectionStart: s, value } = el
+  const lineStart = value.lastIndexOf('\n', s - 1) + 1
+  form.value.body = value.slice(0, lineStart) + prefix + value.slice(lineStart)
+  nextTick(() => { el.focus(); el.selectionStart = el.selectionEnd = s + prefix.length })
+}
 
 function openCreate() {
   form.value = { id: null, title: '', body: '', isImportant: false }
@@ -98,7 +123,7 @@ function formatDate(iso) {
           </button>
         </template>
       </div>
-      <div class="announcement-body">{{ a.body }}</div>
+      <div class="announcement-body"><RichText :source="a.body" /></div>
     </div>
   </div>
 
@@ -110,7 +135,14 @@ function formatDate(iso) {
       </div>
       <div class="field">
         <label for="ann-body">Текст</label>
-        <textarea id="ann-body" v-model="form.body" class="input" rows="6" style="resize: vertical" />
+        <div class="toolbar" style="margin-bottom: 6px; gap: 4px">
+          <button class="btn btn-sm" type="button" title="Жирный" @click="wrap('**')"><strong>Ж</strong></button>
+          <button class="btn btn-sm" type="button" title="Курсив" @click="wrap('*')"><em>К</em></button>
+          <button class="btn btn-sm" type="button" title="Список" @click="insertLine('- ')">• Список</button>
+          <button class="btn btn-sm" type="button" title="Ссылка" @click="wrap('[', '](https://)', 'текст')">🔗 Ссылка</button>
+        </div>
+        <textarea id="ann-body" ref="bodyInput" v-model="form.body" class="input" rows="7" style="resize: vertical" />
+        <span class="muted" style="font-size: 12px">**жирный**, *курсив*, - список, [текст](https://…)</span>
       </div>
       <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 16px">
         <input v-model="form.isImportant" type="checkbox">

@@ -88,7 +88,8 @@ class CalendarEvent(db.Model):
     description = db.Column(db.Text, default="")
     starts_on = db.Column(db.Date, nullable=False, index=True)
     ends_on = db.Column(db.Date)
-    kind = db.Column(db.String(24), nullable=False, default="event")  # event | holiday | meeting
+    kind = db.Column(db.String(24), nullable=False, default="event")  # event | holiday | meeting | vacation
+    external_id = db.Column(db.String(64), index=True)  # идемпотентность внешних источников (vacation-planner)
     created_by = db.Column(db.String(80))
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
 

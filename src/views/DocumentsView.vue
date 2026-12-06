@@ -100,9 +100,14 @@ const grouped = computed(() => {
       <h2>Документы</h2>
       <div class="view-subtitle">Библиотека документов портала: {{ portal.documents.length }}</div>
     </div>
-    <button v-if="auth.isAdmin" class="btn btn-primary" type="button" @click="uploadOpen = true">
-      <AppIcon name="plus" :size="14" /> Загрузить
-    </button>
+    <div style="display: flex; gap: 8px">
+      <a class="btn" href="/api/documents/export" download style="text-decoration: none">
+        <AppIcon name="download" :size="14" /> CSV
+      </a>
+      <button v-if="auth.isAdmin" class="btn btn-primary" type="button" @click="uploadOpen = true">
+        <AppIcon name="plus" :size="14" /> Загрузить
+      </button>
+    </div>
   </div>
 
   <div class="toolbar">

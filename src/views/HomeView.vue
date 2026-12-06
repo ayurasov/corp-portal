@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import EmptyState from '../components/common/EmptyState.vue'
+import RichText from '../components/common/RichText.vue'
 import EmployeeAvatar from '../components/employees/EmployeeAvatar.vue'
 import { repo } from '../repositories'
 import { usePortalStore } from '../stores/portalStore'
@@ -78,7 +79,7 @@ const quickLinks = [
             {{ a.title }}
           </div>
           <div class="announcement-meta">{{ a.authorName }} · {{ formatDate(a.publishedAt) }}</div>
-          <div class="announcement-body">{{ a.body }}</div>
+          <div class="announcement-body"><RichText :source="a.body" /></div>
         </div>
       </div>
 

@@ -96,7 +96,7 @@ async function confirmDelete() {
   }
 }
 
-const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users' }
+const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users', vacation: 'clock' }
 </script>
 
 <template>
@@ -125,7 +125,7 @@ const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users' }
       >
         <div class="cal-daynum">{{ cell.date.getDate() }}</div>
         <div class="cal-items">
-          <div v-for="e in cell.events" :key="e.id" class="cal-event" :class="`kind-${e.kind}`" :title="e.title" @click.stop="deleteTarget = e">
+          <div v-for="e in cell.events" :key="e.id" class="cal-event" :class="`kind-${e.kind}`" :title="e.title" @click.stop="e.kind !== 'vacation' && auth.can('news.manage') && (deleteTarget = e)">
             <AppIcon :name="KIND_ICONS[e.kind] || 'calendar'" :size="10" />
             <span class="cal-event-title">{{ e.title }}</span>
           </div>
@@ -208,6 +208,7 @@ const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users' }
 .cal-event { background: #e6ecff; color: var(--color-primary-dark); }
 .cal-event.kind-holiday { background: #fdeee0; color: #c8711a; }
 .cal-event.kind-meeting { background: #e3f4ea; color: #1e7a4a; }
+.cal-event.kind-vacation { background: #e9e2f7; color: #6b46b8; }
 .cal-birthday { background: #fdf3e7; color: #9a5b13; }
 .cal-event-title { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 768px) { .cal-cell { min-height: 64px; } }

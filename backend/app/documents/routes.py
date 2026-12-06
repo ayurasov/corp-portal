@@ -50,6 +50,20 @@ def list_documents():
     return jsonify(items=[_payload(d) for d in items])
 
 
+@documents_bp.route("/export", methods=["GET"])
+@login_required
+def export_documents():
+    from app.portal.routes import _csv_response
+
+    rows = [
+        [d.title, d.category or "", d.file_name, d.size, d.uploaded_by or "",
+         d.created_at.strftime("%d.%m.%Y") if d.created_at else ""]
+        for d in DocumentFile.query.order_by(DocumentFile.category, DocumentFile.title).all()
+    ]
+    return _csv_response(rows, ["Название", "Категория", "Файл", "Размер, байт",
+                                "Загрузил", "Дата"], "documents.csv")
+
+
 @documents_bp.route("/categories", methods=["GET"])
 @login_required
 def categories():

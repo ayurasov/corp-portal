@@ -207,3 +207,49 @@ def v1_announcements():
          "publishedAt": a.published_at.isoformat()}
         for a in items
     ])
+
+
+@integrations_bp.route("/v1/vacations", methods=["POST"])
+@limiter.limit(INTEGRATION_RATE_LIMIT)
+@require_scope("calendar.write")
+def v1_push_vacations():
+    """Приём отпусков от vacation-planner (идемпотентно по externalId).
+
+    Тело: {"vacations": [{"externalId": "vp-123", "employeeName": "Иванов И. И.",
+                           "startsOn": "2026-12-20", "endsOn": "2026-12-31"}]}
+    """
+    from app.models import CalendarEvent
+
+    data = request.get_json(silent=True) or {}
+    vacations = data.get("vacations") or []
+    created = updated = skipped = 0
+    for v in vacations:
+        external_id = str(v.get("externalId") or "").strip()
+        employee_name = (v.get("employeeName") or "").strip()
+        starts_on = str(v.get("startsOn") or "")[:10]
+        ends_on = str(v.get("endsOn") or "")[:10]
+        if not external_id or not employee_name or not starts_on:
+            skipped += 1
+            continue
+        import datetime as dt
+
+        try:
+            start = dt.date.fromisoformat(starts_on)
+            end = dt.date.fromisoformat(ends_on) if ends_on else None
+        except ValueError:
+            skipped += 1
+            continue
+        row = CalendarEvent.query.filter_by(kind="vacation", external_id=external_id).first()
+        title = f"🌴 Отпуск: {employee_name}"
+        if row is None:
+            db.session.add(CalendarEvent(title=title[:200], starts_on=start, ends_on=end,
+                                         kind="vacation", external_id=external_id,
+                                         created_by=f"integration:{request.headers.get('X-App', 'line')}"))
+            created += 1
+        else:
+            row.title = title[:200]
+            row.starts_on = start
+            row.ends_on = end
+            updated += 1
+    db.session.commit()
+    return jsonify(created=created, updated=updated, skipped=skipped), 200

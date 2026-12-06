@@ -70,6 +70,35 @@ def _list_impl():
     return jsonify(items=[_payload(r) for r in items])
 
 
+@correspondence_bp.route("/export", methods=["GET"])
+def export_records():
+    from app.auth.security import login_required
+
+    return login_required(_export_impl)()
+
+
+def _export_impl():
+    from app.portal.routes import _csv_response
+
+    direction = request.args.get("direction")
+    query = CorrespondenceRecord.query
+    if direction in ("incoming", "outgoing"):
+        query = query.filter_by(direction=direction)
+    items = query.order_by(CorrespondenceRecord.reg_date.desc()).all()
+    rows = [
+        ["Входящее" if r.direction == "incoming" else "Исходящее",
+         r.reg_number, r.reg_date.strftime("%d.%m.%Y"), r.correspondent,
+         r.counterparty_person or "", r.subject or "", r.doc_number or "",
+         r.doc_date.strftime("%d.%m.%Y") if r.doc_date else "",
+         r.delivery_method or "", r.responsible or "", r.executor or ""]
+        for r in items
+    ]
+    return _csv_response(rows, ["Направление", "Рег. №", "Дата регистрации",
+                                "Корреспондент", "Автор/Получатель", "Тема",
+                                "Исх. №", "Дата документа", "Способ",
+                                "Ответственный", "Исполнитель"], "correspondence.csv")
+
+
 @correspondence_bp.route("/next-number", methods=["GET"])
 @require_capability("correspondence.manage")
 def next_number():

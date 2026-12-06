@@ -93,9 +93,14 @@ function fmtDate(iso) {
       <h2>Корреспонденция</h2>
       <div class="view-subtitle">Журнал регистрации писем: {{ records.length }} записей</div>
     </div>
-    <button v-if="auth.can('correspondence.manage')" class="btn btn-primary" type="button" @click="openRegister">
-      <AppIcon name="plus" :size="14" /> Зарегистрировать
-    </button>
+    <div style="display: flex; gap: 8px">
+      <a class="btn" :href="`/api/correspondence/export?direction=${direction}`" download style="text-decoration: none">
+        <AppIcon name="download" :size="14" /> CSV
+      </a>
+      <button v-if="auth.can('correspondence.manage')" class="btn btn-primary" type="button" @click="openRegister">
+        <AppIcon name="plus" :size="14" /> Зарегистрировать
+      </button>
+    </div>
   </div>
 
   <div class="toolbar">
