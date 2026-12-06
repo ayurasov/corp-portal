@@ -28,6 +28,18 @@ const routes = [
     component: () => import('../views/DutiesView.vue'),
     meta: { title: 'Функциональные обязанности' },
   },
+  {
+    path: '/documents',
+    name: 'documents',
+    component: () => import('../views/DocumentsView.vue'),
+    meta: { title: 'Документы' },
+  },
+  {
+    path: '/announcements',
+    name: 'announcements',
+    component: () => import('../views/AnnouncementsView.vue'),
+    meta: { title: 'Извещения' },
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import AppSidebar from './components/AppSidebar.vue'
 import AppTopBar from './components/AppTopBar.vue'
 import EmployeeDetailPanel from './components/employees/EmployeeDetailPanel.vue'
+import PolicyDetailPanel from './components/policies/PolicyDetailPanel.vue'
 import Lightbox from './components/common/Lightbox.vue'
 import LocalToastViewport from './components/common/LocalToastViewport.vue'
 import AppIcon from './components/common/AppIcon.vue'
@@ -25,6 +26,7 @@ watch(
     else {
       appData.ready = true
       ui.closeEmployee()
+      ui.closePolicy()
       ui.closeLightbox()
     }
   },
@@ -77,6 +79,7 @@ function routerReplaceEmployee() {
   </div>
 
   <EmployeeDetailPanel v-if="ui.employeePanelId" :employee-id="ui.employeePanelId" />
+  <PolicyDetailPanel v-if="ui.policyPanelId" :policy-id="ui.policyPanelId" />
   <Lightbox
     v-if="ui.lightbox"
     :src="ui.lightbox.src"

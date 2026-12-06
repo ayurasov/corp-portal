@@ -4,7 +4,7 @@ import os
 
 from flask import current_app, jsonify, request, send_from_directory
 
-from app.auth.security import login_required
+from app.auth.security import admin_required, login_required
 from app.extensions import db
 from app.models import Announcement, Department, Duty, Employee, PolicyDocument, Position
 from app.portal import portal_bp
@@ -74,6 +74,56 @@ def list_announcements():
             for a in items
         ]
     )
+
+
+@portal_bp.route("/announcements", methods=["POST"])
+@admin_required
+def create_announcement():
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip()
+    body = (data.get("body") or "").strip()
+    if not title:
+        return jsonify(error="invalid_request", message="Заголовок обязателен"), 400
+    a = Announcement(
+        title=title[:200],
+        body=body,
+        is_important=bool(data.get("isImportant")),
+        author_name=data.get("authorName") or "Администрация",
+    )
+    db.session.add(a)
+    db.session.commit()
+    return jsonify(id=a.id), 201
+
+
+@portal_bp.route("/announcements/<int:announcement_id>", methods=["PATCH"])
+@admin_required
+def update_announcement(announcement_id):
+    a = db.session.get(Announcement, announcement_id)
+    if a is None:
+        return jsonify(error="not_found", message="Извещение не найдено"), 404
+    data = request.get_json(silent=True) or {}
+    if "title" in data:
+        title = (data.get("title") or "").strip()
+        if not title:
+            return jsonify(error="invalid_request", message="Заголовок не может быть пустым"), 400
+        a.title = title[:200]
+    if "body" in data:
+        a.body = (data.get("body") or "").strip()
+    if "isImportant" in data:
+        a.is_important = bool(data.get("isImportant"))
+    db.session.commit()
+    return "", 204
+
+
+@portal_bp.route("/announcements/<int:announcement_id>", methods=["DELETE"])
+@admin_required
+def delete_announcement(announcement_id):
+    a = db.session.get(Announcement, announcement_id)
+    if a is None:
+        return jsonify(error="not_found", message="Извещение не найдено"), 404
+    db.session.delete(a)
+    db.session.commit()
+    return "", 204
 
 
 @portal_bp.route("/employees", methods=["GET"])

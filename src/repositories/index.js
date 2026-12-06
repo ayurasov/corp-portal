@@ -4,12 +4,22 @@
  *   VITE_API_MODE=http (по умолчанию) — Flask backend.
  */
 
-import { http } from './http/apiClient'
+import { http, setCsrfToken } from './http/apiClient'
 import {
-  mockAnnouncements, mockDirectories, mockDuties, mockEmployees, mockPolicies, mockUser,
+  mockAnnouncements, mockDirectories, mockDocuments, mockDuties, mockEmployees, mockPolicies, mockUser,
 } from './mock/mockData'
 
 const MODE = import.meta.env.VITE_API_MODE || 'http'
+
+/** Обновить CSRF-токен после входа (передаётся в X-CSRF-Token). */
+async function refreshCsrf() {
+  try {
+    const data = await http.get('/auth/csrf')
+    if (data?.csrfToken) setCsrfToken(data.csrfToken)
+  } catch {
+    /* не критично для GET-запросов */
+  }
+}
 
 const delay = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -17,6 +27,9 @@ const mockRepo = {
   async login() {
     await delay()
     return { user: mockUser }
+  },
+  refreshCsrf() {
+    return Promise.resolve()
   },
   async logout() {
     return null
@@ -63,17 +76,44 @@ const mockRepo = {
     await delay()
     return mockDirectories
   },
+  async documents(params = {}) {
+    await delay()
+    let items = mockDocuments
+    if (params.category) items = items.filter((d) => d.category === params.category)
+    if (params.q) {
+      const q = params.q.toLowerCase()
+      items = items.filter((d) => d.title.toLowerCase().includes(q))
+    }
+    return { items }
+  },
+  async documentCategories() {
+    await delay()
+    return { items: [...new Set(mockDocuments.map((d) => d.category).filter(Boolean))] }
+  },
+  createAnnouncement() {
+    return Promise.reject(new Error('В mock-режиме редактирование недоступно'))
+  },
 }
 
 const httpRepo = {
-  login: (login, password) => http.post('/auth/login', { login, password }),
+  login: async (login, password) => {
+    const data = await http.post('/auth/login', { login, password })
+    await refreshCsrf()
+    return data
+  },
   logout: () => http.post('/auth/logout'),
   me: () => http.get('/auth/me'),
+  refreshCsrf,
   announcements: (params) => http.get('/announcements', params),
+  createAnnouncement: (payload) => http.post('/announcements', payload),
+  updateAnnouncement: (id, payload) => http.patch(`/announcements/${id}`, payload),
+  deleteAnnouncement: (id) => http.delete(`/announcements/${id}`),
   employees: (params) => http.get('/employees', params),
   policies: (params) => http.get('/policies', params),
   duties: (params) => http.get('/duties', params),
   directories: () => http.get('/directories'),
+  documents: (params) => http.get('/documents', params),
+  documentCategories: () => http.get('/documents/categories'),
 }
 
 export const repo = MODE === 'mock' ? mockRepo : httpRepo

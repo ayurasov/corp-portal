@@ -6,6 +6,7 @@ export const useUiStore = defineStore('ui', {
     sidebarCollapsed: localStorage.getItem('cp.sidebarCollapsed') === '1',
     mobileNavigationOpen: false,
     employeePanelId: null,
+    policyPanelId: null,
     lightbox: null, // { src, title, downloadName }
   }),
   actions: {
@@ -22,6 +23,12 @@ export const useUiStore = defineStore('ui', {
     },
     closeEmployee() {
       this.employeePanelId = null
+    },
+    openPolicy(id) {
+      this.policyPanelId = id
+    },
+    closePolicy() {
+      this.policyPanelId = null
     },
     openLightbox(payload) {
       this.lightbox = payload

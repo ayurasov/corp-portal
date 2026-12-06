@@ -70,4 +70,25 @@ async function safeJson(res) {
 export const http = {
   get: (path, params) => request(path, { params }),
   post: (path, body) => request(path, { method: 'POST', body }),
+  patch: (path, body) => request(path, { method: 'PATCH', body }),
+  delete: (path) => request(path, { method: 'DELETE' }),
+  postForm: (path, formData) => postForm(path, formData),
+}
+
+/** Multipart-загрузка файлов (Content-Type задаёт браузер). */
+async function postForm(path, formData) {
+  const url = new URL(buildApiUrl(BASE_URL, path), window.location.origin)
+  const headers = {}
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+  const res = await fetch(url.toString(), {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+    body: formData,
+  })
+  const payload = await safeJson(res)
+  if (!res.ok) {
+    throw new ApiError(payload?.message || `HTTP ${res.status}`, res.status, payload)
+  }
+  return payload
 }

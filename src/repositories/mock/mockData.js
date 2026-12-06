@@ -93,3 +93,22 @@ export const mockUser = {
   role: 'user',
   authSource: 'local',
 }
+
+export const mockDocuments = [
+  ['ПОЛОЖЕНИЕ О РАБОТЕ ФИНАНСОВОЙ СЛУЖБЫ.docx', 'BackOffice', 148000],
+  ['Приказ о назначении финансового руководителя.zip', 'BackOffice', 96000],
+  ['Соглашение о неразглашении коммерческой тайны (проект).doc', 'Документы по трудовой деятельности', 87000],
+  ['Регламент работы с корпоративной почтой.pdf', 'Общие. По всей компании', 240000],
+].map(([fileName, category, size], i) => ({
+  id: i + 1,
+  title: fileName.replace(/\.[^.]+$/, ''),
+  fileName,
+  category,
+  mimeType: fileName.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream',
+  size,
+  policyId: null,
+  uploadedBy: 'import:doclib2',
+  createdAt: '2026-11-20T10:00:00',
+  inline: fileName.endsWith('.pdf'),
+  contentUrl: null,
+}))

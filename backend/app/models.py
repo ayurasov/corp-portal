@@ -138,3 +138,52 @@ class Duty(db.Model):
     status = db.Column(db.String(48), nullable=False, default="ДЕЙСТВУЕТ")
     version = db.Column(db.String(16))
     description = db.Column(db.Text, default="")
+
+
+class DocumentBlob(db.Model):
+    """Неизменяемый контент файла: чанки по 1 МБ, дедупликация по sha256
+    (паттерн AttachmentBlob из todo-planner, ADR-0035)."""
+
+    __tablename__ = "document_blobs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    sha256 = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    size = db.Column(db.Integer, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    chunks = db.relationship(
+        "DocumentBlobChunk", order_by="DocumentBlobChunk.idx",
+        back_populates="blob", cascade="all, delete-orphan",
+    )
+    files = db.relationship("DocumentFile", back_populates="blob")
+
+
+class DocumentBlobChunk(db.Model):
+    __tablename__ = "document_blob_chunks"
+
+    id = db.Column(db.Integer, primary_key=True)
+    blob_id = db.Column(db.Integer, db.ForeignKey("document_blobs.id"), nullable=False)
+    idx = db.Column(db.Integer, nullable=False)
+    data = db.Column(db.LargeBinary, nullable=False)
+
+    blob = db.relationship("DocumentBlob", back_populates="chunks")
+
+
+class DocumentFile(db.Model):
+    """Файл документа библиотеки портала (метаданные + ссылка на blob)."""
+
+    __tablename__ = "document_files"
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(250), nullable=False, index=True)
+    file_name = db.Column(db.String(255), nullable=False)
+    category = db.Column(db.String(255), default="")   # путь папки библиотеки («BackOffice»)
+    mime_type = db.Column(db.String(120), nullable=False, default="application/octet-stream")
+    size = db.Column(db.Integer, nullable=False, default=0)
+    policy_id = db.Column(db.Integer, db.ForeignKey("policy_documents.id"))
+    blob_id = db.Column(db.Integer, db.ForeignKey("document_blobs.id"), nullable=False)
+    uploaded_by = db.Column(db.String(160))
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    blob = db.relationship("DocumentBlob", back_populates="files")
+    policy = db.relationship("PolicyDocument", backref="files")

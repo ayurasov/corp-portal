@@ -9,7 +9,10 @@ from app.config import Config
 
 def create_app(config_object=Config) -> Flask:
     app = Flask(__name__)
-    app.config.from_object(config_object)
+    if isinstance(config_object, dict):
+        app.config.update(config_object)
+    else:
+        app.config.from_object(config_object)
 
     os.makedirs(app.config["SESSION_FILE_DIR"], exist_ok=True)
 
@@ -35,10 +38,12 @@ def create_app(config_object=Config) -> Flask:
 
 def _register_blueprints(app: Flask) -> None:
     from app.auth import auth_bp
+    from app.documents import documents_bp
     from app.portal import portal_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(portal_bp)
+    app.register_blueprint(documents_bp)
 
 
 def _register_error_handlers(app: Flask) -> None:

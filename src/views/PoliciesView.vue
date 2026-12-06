@@ -5,8 +5,10 @@ import AppIcon from '../components/common/AppIcon.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { usePortalStore } from '../stores/portalStore'
+import { useUiStore } from '../stores/uiStore'
 
 const portal = usePortalStore()
+const ui = useUiStore()
 const q = ref('')
 const actionStatus = ref('')
 const docType = ref('')
@@ -60,7 +62,7 @@ watch([q, actionStatus, docType], () => {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="p in portal.policies" :key="p.id">
+        <tr v-for="p in portal.policies" :key="p.id" class="row-click" @click="ui.openPolicy(p.id)">
           <td class="muted">{{ p.number }}</td>
           <td><span class="tag">{{ p.docType }}</span></td>
           <td>

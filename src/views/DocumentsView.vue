@@ -1,0 +1,190 @@
+<script setup>
+/** Библиотека документов: поиск, категории, скачивание/просмотр, загрузка (админ). */
+import { computed, onMounted, ref, watch } from 'vue'
+
+import AppIcon from '../components/common/AppIcon.vue'
+import ConfirmModal from '../components/common/ConfirmModal.vue'
+import EmptyState from '../components/common/EmptyState.vue'
+import ModalBase from '../components/common/ModalBase.vue'
+import { useAuthStore } from '../stores/authStore'
+import { usePortalStore } from '../stores/portalStore'
+import { useToastStore } from '../stores/toastStore'
+
+const portal = usePortalStore()
+const auth = useAuthStore()
+const toast = useToastStore()
+
+const q = ref('')
+const category = ref('')
+const uploadOpen = ref(false)
+const deleteTarget = ref(null)
+const uploadForm = ref({ title: '', category: '', file: null })
+const uploading = ref(false)
+
+onMounted(() => {
+  portal.fetchDocuments()
+  portal.fetchDocumentCategories()
+})
+watch([q, category], () => {
+  portal.fetchDocuments({ q: q.value || undefined, category: category.value || undefined })
+})
+
+function fmtSize(bytes) {
+  if (!bytes) return '—'
+  if (bytes > 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' МБ'
+  return Math.round(bytes / 1024) + ' КБ'
+}
+function fmtDate(iso) {
+  return new Date(iso).toLocaleDateString('ru-RU')
+}
+function extClass(fileName) {
+  const ext = fileName.split('.').pop().toLowerCase()
+  if (ext === 'pdf') return 'badge-urgent'
+  if (['doc', 'docx', 'rtf', 'odt'].includes(ext)) return 'badge-medium'
+  if (['xls', 'xlsx'].includes(ext)) return 'badge-success'
+  if (['ppt', 'pptx'].includes(ext)) return 'badge-high'
+  return 'badge-low'
+}
+
+async function submitUpload() {
+  if (!uploadForm.value.file) {
+    toast.push('Выберите файл', 'error')
+    return
+  }
+  uploading.value = true
+  try {
+    const { http } = await import('../repositories/http/apiClient')
+    const fd = new FormData()
+    fd.append('file', uploadForm.value.file)
+    fd.append('title', uploadForm.value.title)
+    fd.append('category', uploadForm.value.category)
+    await http.postForm('/documents', fd)
+    uploadOpen.value = false
+    uploadForm.value = { title: '', category: '', file: null }
+    await Promise.all([portal.fetchDocuments(), portal.fetchDocumentCategories()])
+    toast.push('Документ загружен')
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось загрузить документ', 'error')
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function confirmDelete() {
+  const id = deleteTarget.value.id
+  deleteTarget.value = null
+  try {
+    const { http } = await import('../repositories/http/apiClient')
+    await http.delete(`/documents/${id}`)
+    await portal.fetchDocuments()
+    toast.push('Документ удалён')
+  } catch {
+    toast.push('Не удалось удалить', 'error')
+  }
+}
+
+const grouped = computed(() => {
+  const map = new Map()
+  for (const d of portal.documents) {
+    const key = d.category || 'Без категории'
+    if (!map.has(key)) map.set(key, [])
+    map.get(key).push(d)
+  }
+  return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ru'))
+})
+</script>
+
+<template>
+  <div class="view-header">
+    <div>
+      <h2>Документы</h2>
+      <div class="view-subtitle">Библиотека документов портала: {{ portal.documents.length }}</div>
+    </div>
+    <button v-if="auth.isAdmin" class="btn btn-primary" type="button" @click="uploadOpen = true">
+      <AppIcon name="plus" :size="14" /> Загрузить
+    </button>
+  </div>
+
+  <div class="toolbar">
+    <div style="position: relative">
+      <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
+      <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" placeholder="Поиск документов…">
+    </div>
+    <select v-model="category" class="select">
+      <option value="">Все категории</option>
+      <option v-for="c in portal.documentCategories" :key="c" :value="c">{{ c }}</option>
+    </select>
+  </div>
+
+  <EmptyState v-if="!portal.documents.length" icon="folder" title="Документов не найдено" hint="Попробуйте изменить запрос" />
+
+  <template v-for="[cat, list] in grouped" :key="cat">
+    <div class="group-title"><AppIcon name="folder" :size="13" /> {{ cat }} <span class="tag">{{ list.length }}</span></div>
+    <div class="card" style="margin-bottom: 14px; overflow-x: auto">
+      <table class="grid">
+        <thead>
+          <tr>
+            <th style="width: 70px">Тип</th>
+            <th>Название</th>
+            <th>Размер</th>
+            <th>Дата</th>
+            <th style="width: 110px"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="d in list" :key="d.id">
+            <td><span class="badge" :class="extClass(d.fileName)">{{ (d.fileName.split('.').pop() || '').toUpperCase() }}</span></td>
+            <td>
+              <div style="font-weight: 600">{{ d.title }}</div>
+              <div class="muted" style="font-size: 12px">{{ d.fileName }}</div>
+            </td>
+            <td class="muted">{{ fmtSize(d.size) }}</td>
+            <td class="muted">{{ fmtDate(d.createdAt) }}</td>
+            <td style="white-space: nowrap; text-align: right">
+              <a v-if="d.contentUrl" class="btn btn-sm" :href="d.contentUrl" :download="d.fileName" title="Скачать">
+                <AppIcon name="download" :size="13" /> Скачать
+              </a>
+              <button v-if="auth.isAdmin" class="btn btn-sm btn-danger" type="button" title="Удалить" @click="deleteTarget = d">
+                <AppIcon name="trash" :size="13" />
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </template>
+
+  <ModalBase v-if="uploadOpen" title="Загрузка документа" @close="uploadOpen = false">
+    <form @submit.prevent="submitUpload">
+      <div class="field">
+        <label for="doc-title">Название</label>
+        <input id="doc-title" v-model="uploadForm.title" class="input" type="text" placeholder="Оставьте пустым — имя файла">
+      </div>
+      <div class="field">
+        <label for="doc-category">Категория (папка)</label>
+        <input id="doc-category" v-model="uploadForm.category" class="input" type="text" list="doc-cats">
+        <datalist id="doc-cats">
+          <option v-for="c in portal.documentCategories" :key="c" :value="c" />
+        </datalist>
+      </div>
+      <div class="field">
+        <label for="doc-file">Файл</label>
+        <input id="doc-file" class="input" type="file" @change="uploadForm.file = $event.target.files[0]">
+      </div>
+      <div style="display: flex; gap: 8px; justify-content: flex-end">
+        <button class="btn" type="button" @click="uploadOpen = false">Отмена</button>
+        <button class="btn btn-primary" type="submit" :disabled="uploading">{{ uploading ? 'Загрузка…' : 'Загрузить' }}</button>
+      </div>
+    </form>
+  </ModalBase>
+
+  <ConfirmModal
+    v-if="deleteTarget"
+    :title="`Удалить документ?`"
+    :message="`«${deleteTarget.title}» будет удалён из библиотеки.`"
+    confirm-text="Удалить"
+    danger
+    @confirm="confirmDelete"
+    @cancel="deleteTarget = null"
+  />
+</template>

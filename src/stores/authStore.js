@@ -16,6 +16,7 @@ export const useAuthStore = defineStore('auth', {
       try {
         const data = await repo.me()
         this.user = data.user
+        if (this.user && repo.refreshCsrf) await repo.refreshCsrf()
       } catch {
         this.user = null
       } finally {

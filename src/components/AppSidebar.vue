@@ -16,6 +16,8 @@ const sections = [
     items: [
       { name: 'home', label: 'Главная', icon: 'home' },
       { name: 'employees', label: 'Сотрудники', icon: 'users' },
+      { name: 'announcements', label: 'Извещения', icon: 'newspaper' },
+      { name: 'documents', label: 'Документы', icon: 'folder' },
       { name: 'policies', label: 'Внутренняя политика', icon: 'clipboard' },
       { name: 'duties', label: 'Обязанности', icon: 'list' },
     ],

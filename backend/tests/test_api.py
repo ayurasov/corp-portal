@@ -8,22 +8,15 @@ from app.extensions import db as _db
 
 @pytest.fixture()
 def app(tmp_path):
-    cfg = {
+    app = create_app({
         "TESTING": True,
         "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'test.db'}",
         "SESSION_TYPE": "filesystem",
         "SESSION_FILE_DIR": str(tmp_path / "sessions"),
+        "PHOTOS_DIR": str(tmp_path / "photos"),
         "WTF_CSRF_ENABLED": False,
         "LOGIN_RATE_LIMIT": "100 per minute",
-    }
-    app = create_app()
-    app.config.update(cfg)
-    with app.app_context():
-        _db.drop_all()
-        _db.create_all()
-        from app.seed import seed_if_empty
-
-        seed_if_empty()
+    })
     yield app
 
 
@@ -116,6 +109,43 @@ def test_photo_requires_auth_and_known_employee(client):
     # у демо-сотрудников фото нет — файловая привязка отсутствует
     res = client.get("/api/photos/999999.jpg")
     assert res.status_code == 404
+
+
+def test_documents_upload_list_stream_and_acl(client, tmp_path):
+    from app.extensions import db as _dbx
+    from app.services import document_service
+
+    # без авторизации ничего не доступно
+    assert client.get("/api/documents").status_code == 401
+    assert client.post("/api/documents").status_code == 401
+
+    _login(client, "demo", "demo123")
+    assert client.post("/api/documents").status_code == 403  # только админ
+
+    _login(client)
+    with client.application.app_context():
+        doc = document_service.save_document(
+            title="Тестовое положение", file_name="polozhenie.txt",
+            content="Содержимое документа 12345".encode("utf-8"), category="Общие",
+            uploaded_by="admin",
+        )
+        _dbx.session.commit()
+        doc_id = doc.id
+
+    res = client.get("/api/documents")
+    assert res.status_code == 200
+    items = [d for d in res.get_json()["items"] if d["id"] == doc_id]
+    assert items and items[0]["title"] == "Тестовое положение"
+
+    res = client.get(f"/api/documents/{doc_id}/content")
+    assert res.status_code == 200
+    assert res.data == "Содержимое документа 12345".encode("utf-8")
+
+    res = client.get(f"/api/documents/{doc_id}/content", headers={"Range": "bytes=0-9"})
+    assert res.status_code == 206
+    assert res.headers["Content-Range"].startswith("bytes 0-9/")
+
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
 
 
 def test_employee_payload_has_full_fields(client):

@@ -1,0 +1,109 @@
+"""Сервис файлового хранилища документов (паттерн attachment_service из todo-planner).
+
+Контент — неизменяемые blob'ы с чанками по 1 МБ и дедупликацией по sha256;
+несколько документов могут ссылаться на один blob. Сервис не коммитит
+транзакцию — владельцем является роут.
+"""
+
+import hashlib
+
+from app.extensions import db
+from app.models import DocumentBlob, DocumentBlobChunk, DocumentFile
+
+CHUNK_SIZE = 1024 * 1024
+MAX_BYTES = 100 * 1024 * 1024
+
+# расширение → (mime, inline-превью в браузере)
+ALLOWED_TYPES = {
+    "pdf": ("application/pdf", True),
+    "png": ("image/png", True),
+    "jpg": ("image/jpeg", True),
+    "jpeg": ("image/jpeg", True),
+    "gif": ("image/gif", True),
+    "txt": ("text/plain; charset=utf-8", True),
+    "doc": ("application/msword", False),
+    "docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", False),
+    "xls": ("application/vnd.ms-excel", False),
+    "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", False),
+    "ppt": ("application/vnd.ms-powerpoint", False),
+    "pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", False),
+    "zip": ("application/zip", False),
+    "rtf": ("application/rtf", False),
+    "odt": ("application/vnd.oasis.opendocument.text", False),
+}
+
+
+class DocumentStorageError(ValueError):
+    pass
+
+
+def _ext(file_name: str) -> str:
+    return file_name.rsplit(".", 1)[-1].lower() if "." in file_name else ""
+
+
+def get_or_create_blob(content: bytes) -> DocumentBlob:
+    """Дедупликация: blob с тем же sha256 переиспользуется."""
+    digest = hashlib.sha256(content).hexdigest()
+    blob = DocumentBlob.query.filter_by(sha256=digest).first()
+    if blob is not None:
+        return blob
+    blob = DocumentBlob(sha256=digest, size=len(content))
+    db.session.add(blob)
+    db.session.flush()
+    for idx in range(0, len(content), CHUNK_SIZE):
+        db.session.add(DocumentBlobChunk(blob_id=blob.id, idx=idx // CHUNK_SIZE,
+                                         data=content[idx:idx + CHUNK_SIZE]))
+    db.session.flush()
+    return blob
+
+
+def save_document(*, title: str, file_name: str, content: bytes, category: str = "",
+                  policy_id=None, uploaded_by: str = None) -> DocumentFile:
+    if not content:
+        raise DocumentStorageError("Файл пуст")
+    if len(content) > MAX_BYTES:
+        raise DocumentStorageError("Файл больше допустимого размера")
+    ext = _ext(file_name)
+    if ext not in ALLOWED_TYPES:
+        raise DocumentStorageError(f"Тип файлов .{ext} не поддерживается")
+    mime, _inline = ALLOWED_TYPES[ext]
+    blob = get_or_create_blob(content)
+    doc = DocumentFile(
+        title=title or file_name,
+        file_name=file_name,
+        category=category or "",
+        mime_type=mime,
+        size=blob.size,
+        policy_id=policy_id,
+        blob_id=blob.id,
+        uploaded_by=uploaded_by,
+    )
+    db.session.add(doc)
+    db.session.flush()
+    return doc
+
+
+def read_blob(doc: DocumentFile) -> bytes:
+    return b"".join(chunk.data for chunk in
+                    DocumentBlobChunk.query.filter_by(blob_id=doc.blob_id).order_by(DocumentBlobChunk.idx))
+
+
+def iter_chunks(blob_id: int, start: int = 0, end: int | None = None):
+    """Построчная выдача чанков для стриминга (поддержка Range)."""
+    offset = 0
+    for chunk in DocumentBlobChunk.query.filter_by(blob_id=blob_id).order_by(DocumentBlobChunk.idx):
+        chunk_start = offset
+        chunk_end = offset + len(chunk.data) - 1
+        offset += len(chunk.data)
+        if end is not None and chunk_start > end:
+            break
+        if chunk_end < start:
+            continue
+        lo = max(start, chunk_start) - chunk_start
+        hi = (min(end, chunk_end) - chunk_start + 1) if end is not None else len(chunk.data)
+        yield chunk.data[lo:hi]
+
+
+def is_inline(doc: DocumentFile) -> bool:
+    entry = ALLOWED_TYPES.get(_ext(doc.file_name))
+    return bool(entry and entry[1])
