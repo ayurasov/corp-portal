@@ -131,6 +131,14 @@ const httpRepo = {
   deleteDepartment: (id) => http.delete(`/departments/${id}`),
   createPosition: (payload) => http.post('/positions', payload),
   deletePosition: (id) => http.delete(`/positions/${id}`),
+  products: () => http.get('/integrations/products'),
+  createProduct: (payload) => http.post('/integrations/products', payload),
+  updateProduct: (id, payload) => http.patch(`/integrations/products/${id}`, payload),
+  deleteProduct: (id) => http.delete(`/integrations/products/${id}`),
+  integrationKeys: () => http.get('/integrations/keys'),
+  createIntegrationKey: (payload) => http.post('/integrations/keys', payload),
+  revokeIntegrationKey: (id) => http.post(`/integrations/keys/${id}/revoke`),
+  reissueIntegrationKey: (id) => http.post(`/integrations/keys/${id}/reissue`),
 }
 
 export const repo = MODE === 'mock' ? mockRepo : httpRepo

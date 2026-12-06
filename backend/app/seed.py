@@ -9,7 +9,14 @@
 import datetime as dt
 
 from app.extensions import db
-from app.models import Announcement, Department, Duty, Employee, PolicyDocument, Position, User
+from app.models import Announcement, Department, Duty, Employee, PolicyDocument, Position, ProductLink, User
+
+PRODUCT_LINKS = [
+    # Стенды продуктовой линейки (адрес правится в разделе «Продукты»)
+    ("По Делу — задачи и поручения", "http://192.168.2.129:39665", "Управление задачами, встречами и поручениями", "clipboard", 10),
+    ("Gitea — репозитории", "http://192.168.2.129:3000", "Git-хостинг продуктовых репозиториев", "folder", 30),
+    ("Корпоративный портал", "/employees", "Справочник организации и документы", "building", 40),
+]
 
 DEPARTMENTS = [
     "Администрация",
@@ -166,10 +173,14 @@ def seed_if_empty() -> None:
 
     # Демо-пользователи стенда (сменить после первого входа)
     demo_admin = User(login="admin", email="admin@demo.local", display_name="Администратор портала",
-                      role="admin", auth_source="local")
+                      role="admin", auth_source="local", capabilities=[])
     demo_admin.set_password("admin123")
     demo_user = User(login="demo", email="demo@demo.local", display_name="Демо-пользователь",
-                     role="user", auth_source="local", employee_id=employees[-3].id)
+                     role="user", auth_source="local", employee_id=employees[-3].id, capabilities=["news.manage"])
     demo_user.set_password("demo123")
     db.session.add_all([demo_admin, demo_user])
+
+    for name, url, description, icon, order in PRODUCT_LINKS:
+        db.session.add(ProductLink(name=name, url=url, description=description,
+                                   icon=icon, sort_order=order))
     db.session.commit()

@@ -20,6 +20,7 @@ const sections = [
       { name: 'documents', label: 'Документы', icon: 'folder' },
       { name: 'policies', label: 'Внутренняя политика', icon: 'clipboard' },
       { name: 'duties', label: 'Обязанности', icon: 'list' },
+      { name: 'products', label: 'Продукты', icon: 'layers' },
     ],
   },
 ]

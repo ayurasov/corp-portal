@@ -1,20 +1,28 @@
 <script setup>
-/** Главная страница: извещения, ближайшие дни рождения, быстрые ссылки. */
-import { computed, onMounted } from 'vue'
+/** Главная страница: извещения, ближайшие дни рождения, продукты линейки. */
+import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import EmployeeAvatar from '../components/employees/EmployeeAvatar.vue'
+import { repo } from '../repositories'
 import { usePortalStore } from '../stores/portalStore'
 import { useUiStore } from '../stores/uiStore'
-import { getInitials, getAvatarColor } from '../utils/avatar'
+import { getAvatarColor } from '../utils/avatar'
 
 const portal = usePortalStore()
 const ui = useUiStore()
+const products = ref([])
 
-onMounted(() => {
+onMounted(async () => {
   portal.fetchAnnouncements()
   if (!portal.employees.length) portal.fetchEmployees()
+  try {
+    const data = await repo.products()
+    products.value = data.items.filter((p) => p.showOnHome)
+  } catch {
+    products.value = []
+  }
 })
 
 function formatDate(iso) {
@@ -101,6 +109,17 @@ const quickLinks = [
             <div class="birthday-when">{{ b.days === 0 ? '🎂 сегодня' : b.date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) }}</div>
             <div class="birthday-age">{{ b.days === 0 ? `исполняется ${b.age}` : `${b.days} дн.` }}</div>
           </div>
+        </div>
+      </div>
+
+      <div v-if="products.length" class="card card-pad" style="margin-top: 14px">
+        <h3 class="widget-title"><AppIcon name="layers" :size="16" /> Продукты линейки</h3>
+        <div class="quick-links">
+          <a v-for="p in products" :key="p.id" :href="p.url || '#'" class="quick-link" :target="p.url ? '_blank' : undefined" rel="noopener">
+            <AppIcon :name="p.icon || 'link'" :size="15" style="color: var(--color-primary)" />
+            {{ p.name }}
+            <AppIcon name="chevronRight" :size="14" class="muted" style="margin-left: auto" />
+          </a>
         </div>
       </div>
 

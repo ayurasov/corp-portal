@@ -1,0 +1,209 @@
+"""Интеграции продуктовой линейки.
+
+Административная часть (ключи, продукты) — сессия + полномочия.
+Открытый API v1 — Bearer-ключи без сессии/CSRF (шаблон v1_routes todo-planner):
+для todo-planner, vacation-planner, «Пульса», дашбордов.
+"""
+
+from flask import jsonify, request
+
+from app.extensions import db, limiter
+from app.integrations import integrations_bp
+from app.models import Announcement, Department, Employee, IntegrationKey, Position, ProductLink
+from app.services import integration_keys
+from app.services.integration_keys import INTEGRATION_RATE_LIMIT, SCOPES, issue_key, require_scope
+from app.services.permission_service import require_capability
+
+
+def _key_payload(k: IntegrationKey) -> dict:
+    return {
+        "id": k.id,
+        "name": k.name,
+        "app": k.app,
+        "scopes": k.scopes,
+        "keyPrefix": k.key_prefix,
+        "issuedAt": k.issued_at.isoformat(),
+        "lastUsedAt": k.last_used_at.isoformat() if k.last_used_at else None,
+        "revokedAt": k.revoked_at.isoformat() if k.revoked_at else None,
+    }
+
+
+def _product_payload(p: ProductLink) -> dict:
+    return {
+        "id": p.id,
+        "name": p.name,
+        "url": p.url,
+        "description": p.description,
+        "icon": p.icon,
+        "showOnHome": p.show_on_home,
+        "sortOrder": p.sort_order,
+    }
+
+
+# --- Ключи интеграций (админ) ---
+
+@integrations_bp.route("/keys", methods=["GET"])
+@require_capability("integrations.manage")
+def list_keys():
+    return jsonify(items=[_key_payload(k) for k in
+                          IntegrationKey.query.order_by(IntegrationKey.issued_at.desc()).all()],
+                   scopes=list(SCOPES))
+
+
+@integrations_bp.route("/keys", methods=["POST"])
+@require_capability("integrations.manage")
+def create_key():
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    app_name = (data.get("app") or "").strip()
+    if not name or not app_name:
+        return jsonify(error="invalid_request", message="Укажите название и систему"), 400
+    row, token = issue_key(name, app_name, data.get("scopes") or [])
+    db.session.commit()
+    return jsonify(key=_key_payload(row), token=token), 201
+
+
+@integrations_bp.route("/keys/<int:key_id>/revoke", methods=["POST"])
+@require_capability("integrations.manage")
+def revoke_key(key_id):
+    k = db.session.get(IntegrationKey, key_id)
+    if k is None:
+        return jsonify(error="not_found", message="Ключ не найден"), 404
+    import datetime as dt
+
+    k.revoked_at = dt.datetime.utcnow()
+    db.session.commit()
+    return "", 204
+
+
+@integrations_bp.route("/keys/<int:key_id>/reissue", methods=["POST"])
+@require_capability("integrations.manage")
+def reissue_key(key_id):
+    k = db.session.get(IntegrationKey, key_id)
+    if k is None:
+        return jsonify(error="not_found", message="Ключ не найден"), 404
+    new_row, token = issue_key(k.name, k.app, k.scopes)
+    import datetime as dt
+
+    k.revoked_at = dt.datetime.utcnow()
+    db.session.commit()
+    return jsonify(key=_key_payload(new_row), token=token), 201
+
+
+# --- Реестр продуктов линейки ---
+
+@integrations_bp.route("/products", methods=["GET"])
+def list_products():
+    """Каталог продуктов доступен любому аутентифицированному."""
+    from app.auth.security import login_required
+
+    return login_required(_list_products_impl)()
+
+
+def _list_products_impl():
+    items = ProductLink.query.order_by(ProductLink.sort_order, ProductLink.name).all()
+    return jsonify(items=[_product_payload(p) for p in items])
+
+
+@integrations_bp.route("/products", methods=["POST"])
+@require_capability("integrations.manage")
+def create_product():
+    data = request.get_json(silent=True) or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return jsonify(error="invalid_request", message="Название обязательно"), 400
+    p = ProductLink(
+        name=name[:120],
+        url=(data.get("url") or "").strip() or None,
+        description=(data.get("description") or "").strip(),
+        icon=(data.get("icon") or "link").strip()[:32],
+        show_on_home=bool(data.get("showOnHome", True)),
+        sort_order=int(data.get("sortOrder") or 100),
+    )
+    db.session.add(p)
+    db.session.commit()
+    return jsonify(_product_payload(p)), 201
+
+
+@integrations_bp.route("/products/<int:product_id>", methods=["PATCH"])
+@require_capability("integrations.manage")
+def update_product(product_id):
+    p = db.session.get(ProductLink, product_id)
+    if p is None:
+        return jsonify(error="not_found", message="Продукт не найден"), 404
+    data = request.get_json(silent=True) or {}
+    for field, column in (("name", "name"), ("url", "url"), ("description", "description"), ("icon", "icon")):
+        if field in data:
+            setattr(p, column, (data.get(field) or "").strip() or None)
+    if "showOnHome" in data:
+        p.show_on_home = bool(data.get("showOnHome"))
+    if "sortOrder" in data:
+        p.sort_order = int(data.get("sortOrder") or 100)
+    if p.name is None or not p.name:
+        return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
+    db.session.commit()
+    return jsonify(_product_payload(p))
+
+
+@integrations_bp.route("/products/<int:product_id>", methods=["DELETE"])
+@require_capability("integrations.manage")
+def delete_product(product_id):
+    p = db.session.get(ProductLink, product_id)
+    if p is None:
+        return jsonify(error="not_found", message="Продукт не найден"), 404
+    db.session.delete(p)
+    db.session.commit()
+    return "", 204
+
+
+# --- Открытый API v1 для продуктов линейки (Bearer, без сессии/CSRF) ---
+
+@integrations_bp.route("/v1/ping", methods=["GET"])
+@limiter.limit(INTEGRATION_RATE_LIMIT)
+def v1_ping():
+    key, error = integration_keys.authenticate_key()
+    if error is not None:
+        return error
+    return jsonify(pong=True, app=key.app, scopes=key.scopes)
+
+
+@integrations_bp.route("/v1/org-structure", methods=["GET"])
+@limiter.limit(INTEGRATION_RATE_LIMIT)
+@require_scope("org.read")
+def v1_org_structure():
+    departments = Department.query.order_by(Department.name).all()
+    positions = Position.query.order_by(Position.name).all()
+    return jsonify(
+        departments=[{"id": d.id, "name": d.name} for d in departments],
+        positions=[{"id": p.id, "name": p.name} for p in positions],
+    )
+
+
+@integrations_bp.route("/v1/employees", methods=["GET"])
+@limiter.limit(INTEGRATION_RATE_LIMIT)
+@require_scope("org.read")
+def v1_employees():
+    """Состав организации для продуктов линейки. ПДн (даты рождения, телефоны,
+    фото) внешним системам не отдаётся — только ФИО/отдел/должность/контакты."""
+    from app.portal.routes import _employee_payload
+
+    employees = Employee.query.filter_by(is_active=True).all()
+    payload = [_employee_payload(e) for e in employees]
+    return jsonify(items=[
+        {k: v for k, v in p.items() if k not in ("birthDate", "photoUrl", "phone")}
+        for p in payload
+    ])
+
+
+@integrations_bp.route("/v1/announcements", methods=["GET"])
+@limiter.limit(INTEGRATION_RATE_LIMIT)
+@require_scope("news.read")
+def v1_announcements():
+    limit = min(int(request.args.get("limit", 20) or 20), 100)
+    items = Announcement.query.order_by(Announcement.published_at.desc()).limit(limit).all()
+    return jsonify(items=[
+        {"id": a.id, "title": a.title, "body": a.body,
+         "isImportant": a.is_important, "authorName": a.author_name,
+         "publishedAt": a.published_at.isoformat()}
+        for a in items
+    ])

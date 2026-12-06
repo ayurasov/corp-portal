@@ -162,6 +162,60 @@ def test_departments_crud_requires_org_manage(client):
     assert client.delete(f"/api/departments/{dept_id}").status_code == 204
 
 
+def test_integration_keys_and_v1_api(client):
+    _login(client)
+    # выпуск ключа
+    res = client.post("/api/integrations/keys", json={
+        "name": "Планировщик отпусков", "app": "vacation-planner",
+        "scopes": ["org.read", "users.read", "invalid.scope"],
+    })
+    assert res.status_code == 201
+    data = res.get_json()
+    assert data["key"]["scopes"] == ["org.read", "users.read"]
+    token = data["token"]
+    key_id = data["key"]["id"]
+
+    # v1 без ключа
+    assert client.get("/api/integrations/v1/ping").status_code == 401
+
+    # v1 ping с ключом
+    res = client.get("/api/integrations/v1/ping", headers={"Authorization": f"Bearer {token}"})
+    assert res.status_code == 200 and res.get_json()["app"] == "vacation-planner"
+
+    # org-структура и сотрудники по скоупу org.read
+    headers = {"Authorization": f"Bearer {token}"}
+    res = client.get("/api/integrations/v1/org-structure", headers=headers)
+    assert res.status_code == 200 and res.get_json()["departments"]
+
+    res = client.get("/api/integrations/v1/employees", headers=headers)
+    items = res.get_json()["items"]
+    assert items and all("birthDate" not in i and "photoUrl" not in i for i in items)  # ПДн не утекает
+
+    # новости требуют другой скоуп
+    res = client.get("/api/integrations/v1/announcements", headers=headers)
+    assert res.status_code == 403
+
+    # отзыв ключа блокирует доступ
+    assert client.post(f"/api/integrations/keys/{key_id}/revoke").status_code == 204
+    assert client.get("/api/integrations/v1/ping", headers=headers).status_code == 401
+
+
+def test_products_registry(client):
+    _login(client)
+    res = client.get("/api/integrations/products")
+    assert res.status_code == 200
+    assert len(res.get_json()["items"]) >= 3
+
+    res = client.post("/api/integrations/products", json={
+        "name": "Тестовый продукт", "url": "http://example.local", "icon": "star",
+    })
+    assert res.status_code == 201
+    pid = res.get_json()["id"]
+    assert client.patch(f"/api/integrations/products/{pid}",
+                        json={"showOnHome": False}).status_code == 200
+    assert client.delete(f"/api/integrations/products/{pid}").status_code == 204
+
+
 def test_photo_requires_auth_and_known_employee(client):
     res = client.get("/api/photos/1.jpg")
     assert res.status_code == 401

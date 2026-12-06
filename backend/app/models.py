@@ -25,6 +25,40 @@ class SystemSetting(db.Model):
                            default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow)
 
 
+class ProductLink(db.Model):
+    """Реестр продуктов линейки: карточка-ссылка на стенд продукта."""
+
+    __tablename__ = "product_links"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    url = db.Column(db.String(400))
+    description = db.Column(db.String(300), default="")
+    icon = db.Column(db.String(32), default="link")
+    show_on_home = db.Column(db.Boolean, nullable=False, default=True)
+    sort_order = db.Column(db.Integer, nullable=False, default=100)
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+
+class IntegrationKey(db.Model):
+    """Ключ интеграции для продуктов линейки (ADR-0058 todo-planner).
+
+    Сам ключ не хранится — только SHA-256 хэш; показывается префикс.
+    """
+
+    __tablename__ = "integration_keys"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    app = db.Column(db.String(48), nullable=False)          # todo-planner, vacation-planner, ...
+    scopes = db.Column(JSON, nullable=False, default=list)  # org.read, users.read, news.read, documents.read
+    key_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    key_prefix = db.Column(db.String(16), nullable=False)   # для отображения: cp_abc123…
+    issued_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    last_used_at = db.Column(db.DateTime)
+    revoked_at = db.Column(db.DateTime)
+
+
 class Department(db.Model):
     """Отделы компании (на портале: список «Отделы компании (HR)»)."""
 
