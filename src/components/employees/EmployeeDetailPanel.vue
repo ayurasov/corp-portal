@@ -1,0 +1,165 @@
+<script setup>
+/** Карточка сотрудника: модальное окно с фото, контактами и реквизитами. */
+import { computed } from 'vue'
+
+import AppIcon from '../common/AppIcon.vue'
+import ModalBase from '../common/ModalBase.vue'
+import EmployeeAvatar from './EmployeeAvatar.vue'
+import { usePortalStore } from '../../stores/portalStore'
+import { useToastStore } from '../../stores/toastStore'
+import { useUiStore } from '../../stores/uiStore'
+
+const props = defineProps({
+  employeeId: { type: Number, required: true },
+})
+
+const portal = usePortalStore()
+const ui = useUiStore()
+const toast = useToastStore()
+
+const employee = computed(() => portal.employees.find((e) => e.id === props.employeeId))
+
+const years = computed(() => {
+  if (!employee.value?.birthDate) return null
+  const today = new Date()
+  const born = new Date(employee.value.birthDate)
+  let age = today.getFullYear() - born.getFullYear()
+  const beforeBirthday =
+    today.getMonth() < born.getMonth() ||
+    (today.getMonth() === born.getMonth() && today.getDate() < born.getDate())
+  if (beforeBirthday) age -= 1
+  return age
+})
+
+const birthdayLabel = computed(() => {
+  if (!employee.value?.birthDate) return null
+  const d = new Date(employee.value.birthDate)
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+})
+
+async function copy(value, label) {
+  try {
+    await navigator.clipboard.writeText(value)
+    toast.push(`${label} скопирован`)
+  } catch {
+    toast.push('Не удалось скопировать', 'error')
+  }
+}
+</script>
+
+<template>
+  <ModalBase :title="employee?.fullName || 'Сотрудник'" wide @close="ui.closeEmployee()">
+    <div v-if="employee" style="display: flex; gap: 20px; align-items: flex-start; margin-bottom: 18px">
+      <component
+        :is="employee.photoUrl ? 'button' : 'div'"
+        :class="employee.photoUrl ? 'photo-btn' : ''"
+        type="button"
+        :title="employee.photoUrl ? 'Открыть фото' : ''"
+        @click="employee.photoUrl && ui.openLightbox({ src: employee.photoUrl, title: employee.fullName, downloadName: `${employee.fullName}.jpg` })"
+      >
+        <EmployeeAvatar :full-name="employee.fullName" :photo-url="employee.photoUrl" size="lg" />
+      </component>
+      <div style="min-width: 0; flex: 1">
+        <div style="font-size: 18px; font-weight: 700; line-height: 1.3">{{ employee.fullName }}</div>
+        <div class="muted" style="margin: 4px 0 10px">{{ employee.position || '—' }}</div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap">
+          <span v-if="employee.department" class="tag"><AppIcon name="building" :size="11" /> {{ employee.department }}</span>
+          <span v-if="employee.workMode" class="tag"><AppIcon name="clock" :size="11" /> {{ employee.workMode }}</span>
+          <span v-if="employee.location" class="tag"><AppIcon name="mapPin" :size="11" /> {{ employee.location }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="info-grid">
+      <div v-if="employee.email" class="info-item">
+        <AppIcon class="info-icon" name="mail" :size="16" />
+        <div style="min-width: 0">
+          <div class="info-label">Электронная почта</div>
+          <div class="info-value">
+            <a :href="`mailto:${employee.email}`" style="color: var(--color-primary-dark)">{{ employee.email }}</a>
+            <button class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Скопировать email" @click="copy(employee.email, 'Email')">
+              <AppIcon name="copy" :size="12" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="employee.phone" class="info-item">
+        <AppIcon class="info-icon" name="phone" :size="16" />
+        <div style="min-width: 0">
+          <div class="info-label">Телефон</div>
+          <div class="info-value">
+            <a :href="`tel:${employee.phone.replace(/[^+\d]/g, '')}`" style="color: var(--color-primary-dark)">{{ employee.phone }}</a>
+            <button class="btn btn-ghost btn-icon btn-sm" type="button" aria-label="Скопировать телефон" @click="copy(employee.phone, 'Телефон')">
+              <AppIcon name="copy" :size="12" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="employee.phoneExt" class="info-item">
+        <AppIcon class="info-icon" name="briefcase" :size="16" />
+        <div>
+          <div class="info-label">Внутренний номер</div>
+          <div class="info-value">вн. {{ employee.phoneExt }}</div>
+        </div>
+      </div>
+
+      <div v-if="employee.telegram" class="info-item">
+        <AppIcon class="info-icon" name="send" :size="16" />
+        <div>
+          <div class="info-label">Telegram</div>
+          <div class="info-value">
+            <a :href="`https://t.me/${employee.telegram.replace('@', '')}`" target="_blank" rel="noopener" style="color: var(--color-primary-dark)">
+              {{ employee.telegram }}
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="birthdayLabel" class="info-item">
+        <AppIcon class="info-icon" name="cake" :size="16" />
+        <div>
+          <div class="info-label">День рождения</div>
+          <div class="info-value">{{ birthdayLabel }}<span v-if="years"> · {{ years }}</span></div>
+        </div>
+      </div>
+
+      <div v-if="employee.workMode" class="info-item">
+        <AppIcon class="info-icon" name="clock" :size="16" />
+        <div>
+          <div class="info-label">Режим работы</div>
+          <div class="info-value">{{ employee.workMode }}</div>
+        </div>
+      </div>
+
+      <div v-if="employee.location" class="info-item">
+        <AppIcon class="info-icon" name="mapPin" :size="16" />
+        <div>
+          <div class="info-label">Локация</div>
+          <div class="info-value">{{ employee.location }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="employee.department" style="margin-top: 16px">
+      <RouterLink
+        :to="{ name: 'employees', query: { department: employee.department } }"
+        class="btn"
+        style="text-decoration: none"
+        @click="ui.closeEmployee()"
+      >
+        <AppIcon name="team" :size="14" /> Коллеги отдела «{{ employee.department }}»
+      </RouterLink>
+    </div>
+  </ModalBase>
+</template>
+
+<style scoped>
+.photo-btn {
+  border: 0; padding: 0; background: transparent; cursor: zoom-in; border-radius: 50%;
+  line-height: 0;
+}
+.info-value { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.info-value .btn { margin-left: 2px; }
+</style>

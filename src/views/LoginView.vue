@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import AppIcon from '../components/common/AppIcon.vue'
 import { ORG_NAME } from '../config/orgName'
 import { useAuthStore } from '../stores/authStore'
 
@@ -30,27 +31,31 @@ async function submit() {
 
 <template>
   <div class="login-wrap">
-    <div class="panel">
-      <div class="login-logo">Корпоративный портал</div>
-      <div class="login-sub">{{ ORG_NAME }} — вход в систему</div>
+    <div class="login-logo-row">
+      <div class="brand-logo" style="display: flex">П</div>
+      <div>
+        <div class="login-title">Корпоративный портал</div>
+        <div class="login-sub">{{ ORG_NAME }} — вход в систему</div>
+      </div>
+    </div>
+    <div class="card card-pad">
       <p v-if="route.query.session === 'expired'" class="login-error">Сессия истекла — войдите заново</p>
       <form @submit.prevent="submit">
         <div class="field">
           <label for="login">Логин</label>
-          <input id="login" v-model="login" class="input" autocomplete="username" autofocus />
+          <input id="login" v-model="login" class="input" autocomplete="username" autofocus>
         </div>
         <div class="field">
           <label for="password">Пароль</label>
-          <input id="password" v-model="password" type="password" class="input" autocomplete="current-password" />
+          <input id="password" v-model="password" type="password" class="input" autocomplete="current-password">
         </div>
         <p v-if="error" class="login-error">{{ error }}</p>
-        <button class="btn" type="submit" :disabled="busy" style="width: 100%">
+        <button class="btn btn-primary" type="submit" :disabled="busy" style="width: 100%; padding: 9px 12px; margin-top: 6px">
+          <AppIcon v-if="!busy" name="logout" :size="15" style="transform: rotate(180deg)" />
           {{ busy ? 'Вход…' : 'Войти' }}
         </button>
       </form>
-      <div class="hint-cards">
-        <span>Демо: admin / admin123 · demo / demo123</span>
-      </div>
+      <div class="hint-cards">Демо-доступы стенда: admin / admin123 · demo / demo123</div>
     </div>
   </div>
 </template>

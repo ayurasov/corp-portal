@@ -1,6 +1,8 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
 
+import AppIcon from '../components/common/AppIcon.vue'
+import EmptyState from '../components/common/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { usePortalStore } from '../stores/portalStore'
 
@@ -12,7 +14,6 @@ const docType = ref('')
 const docTypes = ['Положение', 'Регламент', 'Процедура', 'Информационная запись']
 
 onMounted(() => portal.fetchPolicies())
-
 watch([q, actionStatus, docType], () => {
   portal.fetchPolicies({
     q: q.value || undefined,
@@ -23,11 +24,18 @@ watch([q, actionStatus, docType], () => {
 </script>
 
 <template>
-  <h1 class="page-title">Внутренняя политика</h1>
-  <p class="page-subtitle">Свод положений: статус действия и утверждения, фокус-группы, ответственные</p>
+  <div class="view-header">
+    <div>
+      <h2>Внутренняя политика</h2>
+      <div class="view-subtitle">Свод положений: статусы, фокус-группы, ответственные</div>
+    </div>
+  </div>
 
   <div class="toolbar">
-    <input v-model="q" class="input" style="min-width: 260px" placeholder="Поиск по названию…" />
+    <div style="position: relative">
+      <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
+      <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" placeholder="Поиск по названию…">
+    </div>
     <select v-model="actionStatus" class="select">
       <option value="">Любой статус</option>
       <option>ДЕЙСТВУЕТ</option>
@@ -39,7 +47,7 @@ watch([q, actionStatus, docType], () => {
     </select>
   </div>
 
-  <div class="panel" style="padding: 0">
+  <div class="card" style="padding: 0; overflow-x: auto">
     <table class="grid">
       <thead>
         <tr>
@@ -53,18 +61,18 @@ watch([q, actionStatus, docType], () => {
       </thead>
       <tbody>
         <tr v-for="p in portal.policies" :key="p.id">
-          <td>{{ p.number }}</td>
-          <td>{{ p.docType }}</td>
+          <td class="muted">{{ p.number }}</td>
+          <td><span class="tag">{{ p.docType }}</span></td>
           <td>
             <div style="font-weight: 600">{{ p.title }}</div>
-            <div class="muted" style="font-size: 13px">{{ p.section }} · {{ p.focusGroups.join(', ') }}</div>
+            <div class="muted" style="font-size: 12px; margin-top: 1px">{{ p.section }}<template v-if="p.focusGroups.length"> · {{ p.focusGroups.join(', ') }}</template></div>
           </td>
           <td><StatusBadge :action-status="p.actionStatus" :approval-status="p.approvalStatus" /></td>
           <td>{{ p.responsible }}</td>
-          <td>{{ p.version }}</td>
+          <td class="muted">{{ p.version }}</td>
         </tr>
       </tbody>
     </table>
-    <p v-if="!portal.policies.length" class="empty">Ничего не найдено</p>
+    <EmptyState v-if="!portal.policies.length" icon="clipboard" title="Ничего не найдено" hint="Измените фильтры" />
   </div>
 </template>

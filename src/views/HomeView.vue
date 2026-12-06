@@ -1,56 +1,127 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+/** Главная страница: извещения, ближайшие дни рождения, быстрые ссылки. */
+import { computed, onMounted } from 'vue'
 
+import AppIcon from '../components/common/AppIcon.vue'
+import EmptyState from '../components/common/EmptyState.vue'
+import EmployeeAvatar from '../components/employees/EmployeeAvatar.vue'
 import { usePortalStore } from '../stores/portalStore'
+import { useUiStore } from '../stores/uiStore'
+import { getInitials, getAvatarColor } from '../utils/avatar'
 
 const portal = usePortalStore()
-const failed = ref(false)
+const ui = useUiStore()
 
-const quickLinks = [
-  { label: 'Сотрудники', route: 'employees', hint: 'Каталог с отделами и номерами' },
-  { label: 'Внутренняя политика', route: 'policies', hint: 'Реестр положений и регламентов' },
-  { label: 'Функциональные обязанности', route: 'duties', hint: 'Реестр по отделам' },
-]
-
-onMounted(async () => {
-  try {
-    await portal.fetchAnnouncements()
-  } catch {
-    failed.value = true
-  }
+onMounted(() => {
+  portal.fetchAnnouncements()
+  if (!portal.employees.length) portal.fetchEmployees()
 })
 
 function formatDate(iso) {
-  return new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: 'long', year: 'numeric' })
+  return new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: 'long' })
 }
+
+const birthdays = computed(() => {
+  const today = new Date()
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  return portal.employees
+    .filter((e) => e.birthDate)
+    .map((e) => {
+      const born = new Date(e.birthDate)
+      let next = new Date(start.getFullYear(), born.getMonth(), born.getDate())
+      if (next < start) next = new Date(start.getFullYear() + 1, born.getMonth(), born.getDate())
+      const days = Math.round((next - start) / 86400000)
+      const age = next.getFullYear() - born.getFullYear()
+      return { employee: e, days, date: next, age }
+    })
+    .filter((b) => b.days <= 45)
+    .sort((a, b) => a.days - b.days)
+    .slice(0, 8)
+})
+
+const quickLinks = [
+  { label: 'Сотрудники', icon: 'users', route: 'employees', hint: 'каталог' },
+  { label: 'Внутренняя политика', icon: 'clipboard', route: 'policies', hint: 'реестр' },
+  { label: 'Обязанности', icon: 'list', route: 'duties', hint: 'реестр' },
+]
 </script>
 
 <template>
-  <h1 class="page-title">Главная</h1>
-  <p class="page-subtitle">Новости и быстрый доступ к разделам портала</p>
-
-  <div class="panel">
-    <h2 style="margin: 0 0 14px; font-size: 18px">Извещения</h2>
-    <p v-if="failed" class="empty">Не удалось загрузить извещения</p>
-    <p v-else-if="!portal.announcements.length" class="empty">Извещений пока нет</p>
-    <div
-      v-for="a in portal.announcements"
-      :key="a.id"
-      class="announcement"
-      :class="{ 'announcement-important': a.isImportant }"
-    >
-      <div class="announcement-title">{{ a.title }}</div>
-      <div class="announcement-meta">{{ a.authorName }} · {{ formatDate(a.publishedAt) }}</div>
-      <div>{{ a.body }}</div>
+  <div class="view-header">
+    <div>
+      <h2>Главная</h2>
+      <div class="view-subtitle">Новости и быстрый доступ к разделам портала</div>
     </div>
   </div>
 
-  <div class="cards">
-    <RouterLink v-for="link in quickLinks" :key="link.route" :to="{ name: link.route }" style="text-decoration: none; color: inherit">
-      <div class="panel" style="margin: 0">
-        <div style="font-weight: 600; margin-bottom: 4px">{{ link.label }} →</div>
-        <div class="muted" style="font-size: 13px">{{ link.hint }}</div>
+  <div class="home-grid">
+    <div>
+      <div class="card card-pad">
+        <h3 class="widget-title"><AppIcon name="newspaper" :size="16" /> Извещения</h3>
+        <EmptyState v-if="!portal.announcements.length" icon="bell" title="Извещений пока нет" />
+        <div
+          v-for="a in portal.announcements"
+          :key="a.id"
+          class="announcement"
+          :class="{ 'announcement-important': a.isImportant }"
+        >
+          <div class="announcement-title">
+            <AppIcon v-if="a.isImportant" name="star" :size="13" style="color: var(--color-warning)" />
+            {{ a.title }}
+          </div>
+          <div class="announcement-meta">{{ a.authorName }} · {{ formatDate(a.publishedAt) }}</div>
+          <div class="announcement-body">{{ a.body }}</div>
+        </div>
       </div>
-    </RouterLink>
+
+      <div class="card card-pad" style="margin-top: 14px">
+        <h3 class="widget-title"><AppIcon name="link" :size="16" /> Разделы портала</h3>
+        <div class="quick-links">
+          <RouterLink v-for="link in quickLinks" :key="link.route" :to="{ name: link.route }" class="quick-link">
+            <AppIcon :name="link.icon" :size="15" style="color: var(--color-primary)" />
+            {{ link.label }}
+            <span class="muted">{{ link.hint }}</span>
+            <AppIcon name="chevronRight" :size="14" class="muted" style="margin-left: auto" />
+          </RouterLink>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card card-pad">
+        <h3 class="widget-title"><AppIcon name="cake" :size="16" /> Ближайшие дни рождения</h3>
+        <EmptyState v-if="!birthdays.length" icon="cake" title="В ближайшее время дней рождения нет" />
+        <div v-for="b in birthdays" :key="b.employee.id" class="birthday-row" role="button" tabindex="0" style="cursor: pointer" @click="ui.openEmployee(b.employee.id)">
+          <EmployeeAvatar :full-name="b.employee.fullName" :photo-url="b.employee.photoUrl" size="sm" />
+          <div style="min-width: 0">
+            <div style="font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ b.employee.fullName }}</div>
+            <div class="muted" style="font-size: 11.5px">{{ b.employee.department }}</div>
+          </div>
+          <div class="birthday-date">
+            <div class="birthday-when">{{ b.days === 0 ? '🎂 сегодня' : b.date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) }}</div>
+            <div class="birthday-age">{{ b.days === 0 ? `исполняется ${b.age}` : `${b.days} дн.` }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card card-pad" style="margin-top: 14px">
+        <h3 class="widget-title"><AppIcon name="building" :size="16" /> Организация</h3>
+        <div class="birthday-row">
+          <div class="avatar avatar-sm" :style="{ background: getAvatarColor('users') }"><AppIcon name="users" :size="14" /></div>
+          <div>Сотрудников</div>
+          <div class="birthday-date birthday-when">{{ portal.employees.length }}</div>
+        </div>
+        <div class="birthday-row">
+          <div class="avatar avatar-sm" :style="{ background: getAvatarColor('building') }"><AppIcon name="building" :size="14" /></div>
+          <div>Подразделений</div>
+          <div class="birthday-date birthday-when">{{ portal.directories.departments.length }}</div>
+        </div>
+        <div class="birthday-row">
+          <div class="avatar avatar-sm" :style="{ background: getAvatarColor('list') }"><AppIcon name="list" :size="14" /></div>
+          <div>Должностей</div>
+          <div class="birthday-date birthday-when">{{ portal.directories.positions.length }}</div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

@@ -6,15 +6,14 @@ const props = defineProps({
   approvalStatus: { type: String, default: '' },
 })
 
-const actionClass = computed(() => {
-  if (props.actionStatus === 'ДЕЙСТВУЕТ') return 'badge-ok'
-  return 'badge-danger'
-})
+const actionClass = computed(() =>
+  props.actionStatus === 'ДЕЙСТВУЕТ' ? 'badge-success' : 'badge-urgent',
+)
 
 const approvalClass = computed(() => {
-  if (props.approvalStatus === 'УТВЕРЖДЕН') return 'badge-ok'
-  if (props.approvalStatus === 'НА УТВЕРЖДЕНИИ') return 'badge-warn'
-  return 'badge-muted'
+  if (props.approvalStatus === 'УТВЕРЖДЕН') return 'badge-success'
+  if (props.approvalStatus === 'НА УТВЕРЖДЕНИИ') return 'badge-high'
+  return 'badge-low'
 })
 </script>
 
