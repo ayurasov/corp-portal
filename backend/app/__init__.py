@@ -1,4 +1,8 @@
-"""Фабрика приложения corp-portal (подход todo-planner)."""
+"""Фабрика приложения corp-portal (подход todo-planner).
+
+Схема БД управляется Alembic (scripts/migrate_on_start.py при старте контейнера,
+AUTO_MIGRATE). Фабрика таблицы не создаёт; для тестов/dev — bootstrap_database().
+"""
 
 import os
 
@@ -27,13 +31,22 @@ def create_app(config_object=Config) -> Flask:
     _register_blueprints(app)
     _register_error_handlers(app)
 
+    # Тесты и dev без Alembic: создаём схему и сидируем явно.
+    if app.config.get("AUTO_CREATE"):
+        bootstrap_database(app)
+
+    return app
+
+
+def bootstrap_database(app: Flask) -> None:
+    """Создание схемы + демо-сид (тесты, локальная разработка на SQLite)."""
     with app.app_context():
+        from app.extensions import db
+
         db.create_all()
         from app.seed import seed_if_empty
 
         seed_if_empty()
-
-    return app
 
 
 def _register_blueprints(app: Flask) -> None:

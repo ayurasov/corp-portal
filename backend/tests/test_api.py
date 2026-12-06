@@ -10,6 +10,7 @@ from app.extensions import db as _db
 def app(tmp_path):
     app = create_app({
         "TESTING": True,
+        "AUTO_CREATE": True,
         "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'test.db'}",
         "SESSION_TYPE": "filesystem",
         "SESSION_FILE_DIR": str(tmp_path / "sessions"),
