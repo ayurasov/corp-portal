@@ -153,7 +153,7 @@ function toggleCap(cap) {
     </table>
   </div>
 
-  <ModalBase :title="form.id ? `Пользователь ${form.login}` : 'Новый пользователь'" @close="editOpen = false">
+  <ModalBase v-if="editOpen" :title="form.id ? `Пользователь ${form.login}` : 'Новый пользователь'" @close="editOpen = false">
     <div v-if="tempPassword" class="card card-pad" style="background: #f0faf4; border-color: #bfe5cf; margin-bottom: 16px">
       <div style="font-weight: 600; margin-bottom: 4px">Временный пароль</div>
       <div style="font-family: monospace; font-size: 16px; letter-spacing: 0.03em">{{ tempPassword }}</div>

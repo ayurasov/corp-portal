@@ -117,7 +117,7 @@ async function confirmDelete() {
     <EmptyState v-if="!portal.directories.positions.length" icon="briefcase" title="Должностей нет" />
   </div>
 
-  <ModalBase :title="deptForm.id ? 'Редактирование отдела' : 'Новый отдел'" @close="deptModal = false">
+  <ModalBase v-if="deptModal" :title="deptForm.id ? 'Редактирование отдела' : 'Новый отдел'" @close="deptModal = false">
     <form @submit.prevent="saveDept">
       <div class="field">
         <label for="d-name">Название</label>

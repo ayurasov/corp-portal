@@ -102,7 +102,7 @@ function formatDate(iso) {
     </div>
   </div>
 
-  <ModalBase :title="form.id ? 'Редактирование извещения' : 'Новое извещение'" @close="editOpen = false">
+  <ModalBase v-if="editOpen" :title="form.id ? 'Редактирование извещения' : 'Новое извещение'" @close="editOpen = false">
     <form @submit.prevent="save">
       <div class="field">
         <label for="ann-title">Заголовок</label>
