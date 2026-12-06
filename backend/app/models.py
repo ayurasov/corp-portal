@@ -1,8 +1,8 @@
 """Модели данных corp-portal.
 
-Информационная модель воспроизводит структуру Корпоративного портала ГК «АЛМИ»
-(SharePoint 2007 на bps-dc) — см. docs/research/SUMMARY.md:
-справочник организации, реестры положений, извещения.
+Информационная модель воспроизводит структуру корпоративного портала заказчика
+на SharePoint 2007 — см. docs/research/SUMMARY.md: справочник организации,
+реестры положений, извещения. Продукт не привязан к конкретной компании.
 """
 
 import datetime as dt
@@ -70,10 +70,13 @@ class Employee(db.Model):
     department_id = db.Column(db.Integer, db.ForeignKey("departments.id"))
     position_id = db.Column(db.Integer, db.ForeignKey("positions.id"))
     email = db.Column(db.String(160))
-    phone_ext = db.Column(db.String(16))  # «Внутренние номера»
+    phone = db.Column(db.String(48))      # «Контакты» карточки DocLib3
+    phone_ext = db.Column(db.String(16))  # «Добавочный» / «Внутренние номера»
+    telegram = db.Column(db.String(64))
+    birth_date = db.Column(db.Date)       # «Дата рождения» (ПДн — только аутентифицированным)
     work_mode = db.Column(db.String(80))  # «Режим работы сотрудников»
     location = db.Column(db.String(120))
-    photo_url = db.Column(db.String(255))  # фото = ПДн, в демо-данных null
+    photo_file = db.Column(db.String(255))  # имя файла в PHOTOS_DIR (instance/photos)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
 
@@ -113,7 +116,7 @@ class PolicyDocument(db.Model):
     description = db.Column(db.Text, default="")
     action_status = db.Column(db.String(32), nullable=False, default="НЕ ДЕЙСТВУЕТ")
     approval_status = db.Column(db.String(32), nullable=False, default="ГОТОВИТСЯ")
-    focus_groups = db.Column(db.Text, default="")         # «Фокус-группа»: ГК «АЛМИ» / подразделения (через ;)
+    focus_groups = db.Column(db.Text, default="")         # «Фокус-группа»: вся компания / подразделения (через ;)
     responsible = db.Column(db.String(160))               # «Ответственный»
     version = db.Column(db.String(16))                    # «Версия» (G2)
     file_url = db.Column(db.String(255))                  # файл в библиотеке (DocLib) — задел

@@ -35,12 +35,15 @@ watch([q, department], () => {
     <div v-for="e in portal.employees" :key="e.id" class="panel" style="margin: 0">
       <div class="employee-card">
         <EmployeeAvatar :full-name="e.fullName" :photo-url="e.photoUrl" />
-        <div>
+        <div class="employee-card-body">
           <div class="employee-name">{{ e.fullName }}</div>
           <div class="employee-meta">{{ e.position }} · {{ e.department }}</div>
-          <div class="employee-meta">
-            <template v-if="e.phoneExt">вн. {{ e.phoneExt }} · </template>{{ e.workMode }}
+          <div v-if="e.phoneExt || e.workMode" class="employee-meta">
+            <template v-if="e.phoneExt">вн. {{ e.phoneExt }}<template v-if="e.workMode"> · </template></template>{{ e.workMode }}
           </div>
+          <div v-if="e.email" class="employee-meta">{{ e.email }}</div>
+          <div v-if="e.phone" class="employee-meta">{{ e.phone }}</div>
+          <div v-if="e.telegram" class="employee-meta">TG: {{ e.telegram }}</div>
         </div>
       </div>
     </div>

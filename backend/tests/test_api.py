@@ -61,7 +61,7 @@ def test_employees_list_and_search(client):
     items = res.get_json()["items"]
     assert len(items) == 11
 
-    res = client.get("/api/employees", query_string={"department": "ЮрСлужба"})
+    res = client.get("/api/employees", query_string={"department": "Юридическая служба"})
     assert len(res.get_json()["items"]) == 1
 
 
@@ -106,3 +106,21 @@ def test_announcements(client):
     items = res.get_json()["items"]
     assert len(items) == 4
     assert items[0]["isImportant"] is True
+
+
+def test_photo_requires_auth_and_known_employee(client):
+    res = client.get("/api/photos/1.jpg")
+    assert res.status_code == 401
+
+    _login(client)
+    # у демо-сотрудников фото нет — файловая привязка отсутствует
+    res = client.get("/api/photos/999999.jpg")
+    assert res.status_code == 404
+
+
+def test_employee_payload_has_full_fields(client):
+    _login(client)
+    res = client.get("/api/employees")
+    item = res.get_json()["items"][0]
+    for key in ("fullName", "department", "email", "phone", "phoneExt", "telegram", "birthDate", "photoUrl"):
+        assert key in item

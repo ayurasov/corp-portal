@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { ORG_NAME } from '../config/orgName'
 import { useAuthStore } from '../stores/authStore'
 
 const auth = useAuthStore()
@@ -31,7 +32,7 @@ async function submit() {
   <div class="login-wrap">
     <div class="panel">
       <div class="login-logo">Корпоративный портал</div>
-      <div class="login-sub">ГК «АЛМИ» — вход в систему</div>
+      <div class="login-sub">{{ ORG_NAME }} — вход в систему</div>
       <p v-if="route.query.session === 'expired'" class="login-error">Сессия истекла — войдите заново</p>
       <form @submit.prevent="submit">
         <div class="field">

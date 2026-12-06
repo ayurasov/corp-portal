@@ -28,7 +28,11 @@ services:
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       SESSION_TYPE: filesystem
       SESSION_COOKIE_SECURE: "false"
+      PHOTOS_DIR: /srv/app/instance/photos
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    volumes:
+      # данные (фото сотрудников = ПДн, импорт-выгрузки) — вне git, на хосте
+      - ./backend/instance:/srv/app/instance
     depends_on:
       db:
         condition: service_healthy
@@ -37,9 +41,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VITE_ORG_NAME: ${VITE_ORG_NAME:-}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:4090:80"
+      # доступ с рабочих станций локальной сети (например, 192.168.2.128)
+      - "0.0.0.0:4090:80"
     depends_on:
       - backend
 

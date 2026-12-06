@@ -30,3 +30,6 @@ class Config:
     BOOTSTRAP_USER_PASSWORD = os.environ.get("BOOTSTRAP_USER_PASSWORD", "")
 
     FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", "http://localhost:5174")
+
+    # Фото сотрудников (ПДн): файлы в PHOTOS_DIR, раздаются только аутентифицированным
+    PHOTOS_DIR = os.environ.get("PHOTOS_DIR", "instance/photos")

@@ -4,6 +4,9 @@ WORKDIR /build
 COPY package.json package-lock.json* ./
 RUN npm install
 COPY . .
+# Название организации — параметр продукта (не привязан к конкретной компании)
+ARG VITE_ORG_NAME=""
+ENV VITE_ORG_NAME=$VITE_ORG_NAME
 RUN npm run build
 
 FROM nginx:alpine

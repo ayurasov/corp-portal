@@ -1,6 +1,8 @@
 """Данные портала: извещения, сотрудники, реестры, справочники."""
 
-from flask import jsonify, request
+import os
+
+from flask import current_app, jsonify, request, send_from_directory
 
 from app.auth.security import login_required
 from app.extensions import db
@@ -15,10 +17,13 @@ def _employee_payload(e: Employee) -> dict:
         "department": e.department.name if e.department else None,
         "position": e.position.name if e.position else None,
         "email": e.email,
+        "phone": e.phone,
         "phoneExt": e.phone_ext,
+        "telegram": e.telegram,
+        "birthDate": e.birth_date.isoformat() if e.birth_date else None,
         "workMode": e.work_mode,
         "location": e.location,
-        "photoUrl": e.photo_url,
+        "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None,
     }
 
 
@@ -93,6 +98,21 @@ def get_employee(employee_id):
     if e is None:
         return jsonify(error="not_found", message="Сотрудник не найден"), 404
     return jsonify(_employee_payload(e))
+
+
+@portal_bp.route("/photos/<int:employee_id>.jpg", methods=["GET"])
+@login_required
+def employee_photo(employee_id):
+    """Фото сотрудника (ПДн) — только аутентифицированным пользователям портала."""
+    e = db.session.get(Employee, employee_id)
+    if e is None or not e.photo_file:
+        return jsonify(error="not_found", message="Фото не найдено"), 404
+    photos_dir = current_app.config["PHOTOS_DIR"]
+    if not os.path.isfile(os.path.join(photos_dir, e.photo_file)):
+        return jsonify(error="not_found", message="Файл фото отсутствует"), 404
+    resp = send_from_directory(photos_dir, e.photo_file, mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @portal_bp.route("/policies", methods=["GET"])

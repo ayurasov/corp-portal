@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [vue()],
   server: {
     port: 5174,
+    host: true, // доступ с рабочих станций локальной сети
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:5001',
