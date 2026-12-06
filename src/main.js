@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
 import App from './App.vue'
+import { installAndroidBackButton } from './integrations/androidBackButton'
 import { backdropClose } from './directives/backdropClose'
 import { clickOutside } from './directives/clickOutside'
 import router from './router'
@@ -18,3 +19,6 @@ app.directive('click-outside', clickOutside)
 document.documentElement.dataset.theme = localStorage.getItem('cp.theme') === 'dark' ? 'dark' : 'light'
 
 app.mount('#app')
+
+// Android: системная кнопка «Назад» закрывает модалки/меню, затем ведёт по истории
+installAndroidBackButton({ router })

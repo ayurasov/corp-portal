@@ -1,0 +1,25 @@
+/* Печатная вёрстка комплекта реестра: A4, кириллица, спокойная типографика */
+@page { size: A4; }
+* { box-sizing: border-box; }
+body {
+  font-family: "PT Serif", "Noto Serif", Georgia, serif;
+  font-size: 11.5pt; line-height: 1.55; color: #1c2330;
+  margin: 0; padding: 0;
+}
+main { padding: 0 4mm; }
+h1 { font-family: "Inter", "PT Sans", Arial, sans-serif; font-size: 19pt;
+     margin: 0 0 14pt; padding-bottom: 8pt; border-bottom: 2pt solid #4f7cff; }
+h2 { font-family: "Inter", "PT Sans", Arial, sans-serif; font-size: 14pt;
+     margin: 16pt 0 6pt; color: #2a3550; }
+h3 { font-family: "Inter", "PT Sans", Arial, sans-serif; font-size: 12pt; margin: 12pt 0 4pt; }
+p { margin: 6pt 0; text-align: justify; }
+ul, ol { margin: 6pt 0 6pt 18pt; }
+li { margin: 3pt 0; }
+table { border-collapse: collapse; width: 100%; margin: 8pt 0; font-size: 10pt; }
+th, td { border: 0.6pt solid #c6ccd8; padding: 5pt 7pt; text-align: left; vertical-align: top; }
+th { background: #eef1f8; font-family: "Inter", "PT Sans", Arial, sans-serif; }
+code { font-family: "JetBrains Mono", Consolas, monospace; font-size: 9.5pt;
+       background: #f0f2f8; padding: 0 3pt; border-radius: 2pt; }
+#TOC { background: #f6f7fb; border: 0.6pt solid #d8dde8; border-radius: 4pt;
+       padding: 10pt 14pt; margin-bottom: 14pt; font-size: 10pt; }
+#TOC ul { margin: 4pt 0; list-style: none; }

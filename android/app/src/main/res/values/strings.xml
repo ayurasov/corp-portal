@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Корпоративный портал</string>
+    <string name="title_activity_main">Корпоративный портал</string>
+    <string name="package_name">ru.podelu.corpportal</string>
+    <string name="custom_url_scheme">ru.podelu.corpportal</string>
+</resources>
