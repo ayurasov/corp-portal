@@ -327,6 +327,30 @@ def test_vacation_push_and_exports(client):
     assert res.status_code == 200
 
 
+def test_policies_crud(client):
+    _login(client, "demo", "demo123")
+    assert client.post("/api/policies", json={"title": "x"}).status_code == 403
+
+    _login(client)
+    res = client.post("/api/policies", json={
+        "title": "Тестовое положение о правах", "docType": "Положение",
+        "focusGroups": ["Юридическая служба"], "actionStatus": "ДЕЙСТВУЕТ",
+        "approvalStatus": "УТВЕРЖДЕН", "version": "G1",
+    })
+    assert res.status_code == 201
+    p = res.get_json()
+    assert p["focusGroups"] == ["Юридическая служба"]
+    pid = p["id"]
+
+    res = client.patch(f"/api/policies/{pid}", json={"focusGroups": ["Вся компания", "ФинСлужба"]})
+    assert res.get_json()["focusGroups"] == ["Вся компания", "ФинСлужба"]
+
+    res = client.patch(f"/api/policies/{pid}", json={"actionStatus": "мусор"})
+    assert res.get_json()["actionStatus"] == "ДЕЙСТВУЕТ"  # неизвестный статус не применяется
+
+    assert client.delete(f"/api/policies/{pid}").status_code == 204
+
+
 def test_document_focus_groups_visibility(client):
     from app.extensions import db as _dbx
     from app.models import Department, Employee, PolicyDocument

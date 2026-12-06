@@ -1,15 +1,36 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue'
+import { repo } from '../repositories'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import PolicyEditModal from '../components/policies/PolicyEditModal.vue'
+import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
+import { useToastStore } from '../stores/toastStore'
 import { useUiStore } from '../stores/uiStore'
 
 const portal = usePortalStore()
 const ui = useUiStore()
+const toast = useToastStore()
+const auth = useAuthStore()
 const q = ref('')
+const editModal = ref(null) // null | {} (создание) | policy
+const deleteTarget = ref(null)
+
+async function removePolicy() {
+  const id = deleteTarget.value.id
+  deleteTarget.value = null
+  try {
+    await repo.deletePolicy(id)
+    await portal.fetchPolicies()
+    toast.push('Положение удалено (файлы остались в библиотеке)')
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось удалить', 'error')
+  }
+}
 const actionStatus = ref('')
 const docType = ref('')
 
@@ -31,6 +52,9 @@ watch([q, actionStatus, docType], () => {
       <h2>Внутренняя политика</h2>
       <div class="view-subtitle">Свод положений: статусы, фокус-группы, ответственные</div>
     </div>
+    <button v-if="auth.can('documents.manage')" class="btn btn-primary" type="button" @click="editModal = {}">
+      <AppIcon name="plus" :size="14" /> Новое положение
+    </button>
   </div>
 
   <div class="toolbar">
@@ -59,6 +83,7 @@ watch([q, actionStatus, docType], () => {
           <th>Статус</th>
           <th>Ответственный</th>
           <th>Версия</th>
+          <th v-if="auth.can('documents.manage')"></th>
         </tr>
       </thead>
       <tbody>
@@ -72,9 +97,25 @@ watch([q, actionStatus, docType], () => {
           <td><StatusBadge :action-status="p.actionStatus" :approval-status="p.approvalStatus" /></td>
           <td>{{ p.responsible }}</td>
           <td class="muted">{{ p.version }}</td>
+          <td v-if="auth.can('documents.manage')" style="white-space: nowrap; text-align: right">
+            <button class="btn btn-sm" type="button" title="Редактировать" @click.stop="editModal = p"><AppIcon name="edit" :size="13" /></button>
+            <button class="btn btn-sm btn-danger" type="button" title="Удалить" @click.stop="deleteTarget = p"><AppIcon name="trash" :size="13" /></button>
+          </td>
         </tr>
       </tbody>
     </table>
     <EmptyState v-if="!portal.policies.length" icon="clipboard" title="Ничего не найдено" hint="Измените фильтры" />
   </div>
+
+  <PolicyEditModal v-if="editModal" :policy="editModal.id ? editModal : null" @close="editModal = null" @saved="portal.fetchPolicies()" />
+
+  <ConfirmModal
+    v-if="deleteTarget"
+    title="Удалить положение?"
+    :message="`«${deleteTarget.title}» будет удалено из реестра; привязанные файлы останутся в библиотеке.`"
+    confirm-text="Удалить"
+    danger
+    @confirm="removePolicy"
+    @cancel="deleteTarget = null"
+  />
 </template>

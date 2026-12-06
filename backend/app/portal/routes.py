@@ -242,6 +242,87 @@ def list_duties():
     return jsonify(items=[_duty_payload(d) for d in items])
 
 
+
+# --- Реестр положений: CRUD (documents.manage) ---
+
+POLICY_STATUSES_ACTION = ("ДЕЙСТВУЕТ", "НЕ ДЕЙСТВУЕТ")
+POLICY_STATUSES_APPROVAL = ("УТВЕРЖДЕН", "НА УТВЕРЖДЕНИИ", "ГОТОВИТСЯ")
+
+
+@portal_bp.route("/policies", methods=["POST"])
+@require_capability("documents.manage")
+def create_policy():
+    data = request.get_json(silent=True) or {}
+    title = (data.get("title") or "").strip()
+    if not title:
+        return jsonify(error="invalid_request", message="Укажите название"), 400
+    doc_type = (data.get("docType") or "Положение").strip()
+    action = data.get("actionStatus") if data.get("actionStatus") in POLICY_STATUSES_ACTION else "НЕ ДЕЙСТВУЕТ"
+    approval = data.get("approvalStatus") if data.get("approvalStatus") in POLICY_STATUSES_APPROVAL else "ГОТОВИТСЯ"
+    groups = [g.strip() for g in (data.get("focusGroups") or []) if g.strip()]
+    p = PolicyDocument(
+        number=(data.get("number") or "").strip()[:32] or None,
+        doc_type=doc_type[:48],
+        section=(data.get("section") or "").strip() or None,
+        title=title[:250],
+        description=(data.get("description") or "").strip(),
+        action_status=action,
+        approval_status=approval,
+        focus_groups=";".join(groups),
+        responsible=(data.get("responsible") or "").strip() or None,
+        version=(data.get("version") or "").strip()[:16] or None,
+    )
+    db.session.add(p)
+    db.session.commit()
+    audit.log("policies.created", "policy", p.id, details={"title": p.title})
+    return jsonify(_policy_payload(p)), 201
+
+
+@portal_bp.route("/policies/<int:policy_id>", methods=["PATCH"])
+@require_capability("documents.manage")
+def update_policy(policy_id):
+    p = db.session.get(PolicyDocument, policy_id)
+    if p is None:
+        return jsonify(error="not_found", message="Положение не найдено"), 404
+    data = request.get_json(silent=True) or {}
+    if "title" in data:
+        title = (data.get("title") or "").strip()
+        if not title:
+            return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
+        p.title = title[:250]
+    for field, column in (("number", "number"), ("section", "section"),
+                          ("description", "description"), ("responsible", "responsible"),
+                          ("version", "version"), ("docType", "doc_type")):
+        if field in data:
+            setattr(p, column, (data.get(field) or "").strip() or None if field != "description" else (data.get(field) or "").strip())
+    if "actionStatus" in data and data["actionStatus"] in POLICY_STATUSES_ACTION:
+        p.action_status = data["actionStatus"]
+    if "approvalStatus" in data and data["approvalStatus"] in POLICY_STATUSES_APPROVAL:
+        p.approval_status = data["approvalStatus"]
+    if "focusGroups" in data:
+        groups = [g.strip() for g in (data.get("focusGroups") or []) if g.strip()]
+        p.focus_groups = ";".join(groups)
+    db.session.commit()
+    audit.log("policies.updated", "policy", p.id, details={"fields": sorted(data.keys())})
+    return jsonify(_policy_payload(p))
+
+
+@portal_bp.route("/policies/<int:policy_id>", methods=["DELETE"])
+@require_capability("documents.manage")
+def delete_policy(policy_id):
+    p = db.session.get(PolicyDocument, policy_id)
+    if p is None:
+        return jsonify(error="not_found", message="Положение не найдено"), 404
+    from app.models import DocumentFile
+
+    for f in DocumentFile.query.filter_by(policy_id=policy_id).all():
+        f.policy_id = None  # файлы остаются в библиотеке без привязки
+    audit.log("policies.deleted", "policy", p.id, details={"title": p.title})
+    db.session.delete(p)
+    db.session.commit()
+    return "", 204
+
+
 @portal_bp.route("/directories", methods=["GET"])
 @login_required
 def directories():
