@@ -19,6 +19,7 @@ const sections = [
       { name: 'announcements', label: 'Извещения', icon: 'newspaper' },
       { name: 'documents', label: 'Документы', icon: 'folder' },
       { name: 'correspondence', label: 'Корреспонденция', icon: 'send' },
+      { name: 'calendar', label: 'Календарь', icon: 'calendar' },
       { name: 'policies', label: 'Внутренняя политика', icon: 'clipboard' },
       { name: 'duties', label: 'Обязанности', icon: 'list' },
       { name: 'products', label: 'Продукты', icon: 'layers' },

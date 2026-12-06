@@ -54,6 +54,21 @@ class AuditEvent(db.Model):
     details = db.Column(JSON)
 
 
+class CalendarEvent(db.Model):
+    """Корпоративное событие календаря."""
+
+    __tablename__ = "calendar_events"
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(200), nullable=False)
+    description = db.Column(db.Text, default="")
+    starts_on = db.Column(db.Date, nullable=False, index=True)
+    ends_on = db.Column(db.Date)
+    kind = db.Column(db.String(24), nullable=False, default="event")  # event | holiday | meeting
+    created_by = db.Column(db.String(80))
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+
 class CorrespondenceRecord(db.Model):
     """Журнал регистрации корреспонденции (входящая/исходящая).
 

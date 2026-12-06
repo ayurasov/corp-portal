@@ -47,6 +47,12 @@ const routes = [
     meta: { title: 'Корреспонденция' },
   },
   {
+    path: '/calendar',
+    name: 'calendar',
+    component: () => import('../views/CalendarView.vue'),
+    meta: { title: 'Календарь' },
+  },
+  {
     path: '/products',
     name: 'products',
     component: () => import('../views/ProductsView.vue'),
