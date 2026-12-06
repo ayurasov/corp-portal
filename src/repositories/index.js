@@ -41,6 +41,14 @@ const mockRepo = {
     await delay()
     return { items: mockAnnouncements }
   },
+  async setupStatus() {
+    await delay()
+    return { configured: true, orgName: 'Компания', ldapEnabled: false, ldapLoginHint: '' }
+  },
+  async runSetup() {
+    await delay()
+    return { message: 'setup_completed' }
+  },
   async dashboard() {
     await delay()
     const byDepartment = {}
@@ -168,6 +176,9 @@ const httpRepo = {
   deleteAnnouncement: (id) => http.delete(`/announcements/${id}`),
   employees: (params) => http.get('/employees', params),
   search: (q) => http.get('/search', { q }),
+  dashboard: () => http.get('/dashboard'),
+  setupStatus: () => http.get('/setup/status'),
+  runSetup: (payload) => http.post('/setup/wizard', payload),
   policies: (params) => http.get('/policies', params),
   createPolicy: (payload) => http.post('/policies', payload),
   updatePolicy: (id, payload) => http.patch(`/policies/${id}`, payload),

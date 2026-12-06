@@ -665,3 +665,49 @@ def test_dashboard_aggregates(client):
 
     # без аутентификации — 401
     assert client.application.test_client().get("/api/dashboard").status_code == 401
+
+
+def test_setup_wizard_first_run(app, client):
+    """Фаза 14: мастер первого запуска — пустая база, создание админа, закрытие после."""
+    from app.models import SystemSetting, User
+
+    # в фикстуре app сид уже создал пользователей — эмулируем чистую установку
+    with app.app_context():
+        User.query.delete()
+        SystemSetting.query.filter(SystemSetting.key == "org_name").delete()
+        _db.session.commit()
+
+    res = client.get("/api/setup/status")
+    assert res.status_code == 200
+    status = res.get_json()
+    assert status["configured"] is False
+
+    # слабый пароль и плохой логин — ошибки по полям
+    res = client.post("/api/setup/wizard", json={
+        "orgName": "Ромашка", "adminLogin": "A", "adminPassword": "short"})
+    assert res.status_code == 400
+    errors = res.get_json()["errors"]
+    assert "adminLogin" in errors and "adminPassword" in errors
+
+    # корректный прогон
+    res = client.post("/api/setup/wizard", json={
+        "orgName": "ООО «Ромашка»", "adminLogin": "boss",
+        "adminEmail": "boss@romashka.ru", "adminName": "Главный Админ",
+        "adminPassword": "Na4alo-2026!"})
+    assert res.status_code == 201
+    with app.app_context():
+        admin = User.query.filter_by(login="boss").first()
+        assert admin is not None and admin.role == "admin" and admin.is_active
+        assert admin.check_password("Na4alo-2026!")
+        assert SystemSetting.query.get("org_name").value == "ООО «Ромашка»"
+
+    # настроено: статус закрыт, повторный запуск запрещён
+    assert client.get("/api/setup/status").get_json()["configured"] is True
+    res = client.post("/api/setup/wizard", json={
+        "orgName": "Захват", "adminLogin": "hacker", "adminPassword": "P@ssw0rd-123"})
+    assert res.status_code == 403
+
+    # вход созданным администратором работает, orgName отдаётся публично
+    assert client.post("/api/auth/login",
+                       json={"login": "boss", "password": "Na4alo-2026!"}).status_code == 200
+    assert client.get("/api/settings/public").get_json()["orgName"] == "ООО «Ромашка»"

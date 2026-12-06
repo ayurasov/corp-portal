@@ -54,7 +54,7 @@ function routerReplaceEmployee() {
 </script>
 
 <template>
-  <RouterView v-if="route.name === 'login'" />
+  <RouterView v-if="route.name === 'login' || route.name === 'setup'" />
 
   <div v-else-if="!appData.ready" class="spinner-wrap">
     <AppIcon name="history" :size="18" /> Загрузка портала…
