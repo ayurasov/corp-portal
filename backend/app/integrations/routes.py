@@ -36,6 +36,7 @@ def _product_payload(p: ProductLink) -> dict:
         "description": p.description,
         "icon": p.icon,
         "showOnHome": p.show_on_home,
+        "ssoEnabled": p.sso_enabled,
         "sortOrder": p.sort_order,
     }
 
@@ -118,6 +119,7 @@ def create_product():
         description=(data.get("description") or "").strip(),
         icon=(data.get("icon") or "link").strip()[:32],
         show_on_home=bool(data.get("showOnHome", True)),
+        sso_enabled=bool(data.get("ssoEnabled", False)),
         sort_order=int(data.get("sortOrder") or 100),
     )
     db.session.add(p)
@@ -137,6 +139,8 @@ def update_product(product_id):
             setattr(p, column, (data.get(field) or "").strip() or None)
     if "showOnHome" in data:
         p.show_on_home = bool(data.get("showOnHome"))
+    if "ssoEnabled" in data:
+        p.sso_enabled = bool(data.get("ssoEnabled"))
     if "sortOrder" in data:
         p.sort_order = int(data.get("sortOrder") or 100)
     if p.name is None or not p.name:
@@ -207,6 +211,28 @@ def v1_announcements():
          "publishedAt": a.published_at.isoformat()}
         for a in items
     ])
+
+
+@integrations_bp.route("/v1/sso/validate", methods=["POST"])
+@limiter.limit(INTEGRATION_RATE_LIMIT)
+@require_scope("sso.verify")
+def v1_sso_validate():
+    """Валидация SSO-токена портала: возвращает личность для локального входа продукта."""
+    from itsdangerous import BadSignature, SignatureExpired
+
+    from app.auth.routes import SSO_TOKEN_TTL, _sso_serializer
+
+    token = (request.get_json(silent=True) or {}).get("token") or ""
+    try:
+        payload = _sso_serializer().loads(token, max_age=SSO_TOKEN_TTL)
+    except SignatureExpired:
+        return jsonify(error="token_expired", message="SSO-токен истёк"), 401
+    except BadSignature:
+        return jsonify(error="token_invalid", message="SSO-токен недействителен"), 401
+    return jsonify(login=payload.get("login"),
+                   displayName=payload.get("displayName"),
+                   email=payload.get("email"),
+                   role=payload.get("role"))
 
 
 @integrations_bp.route("/v1/vacations", methods=["POST"])

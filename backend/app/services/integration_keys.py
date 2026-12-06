@@ -12,7 +12,8 @@ from flask import g, request
 from app.extensions import db
 from app.models import IntegrationKey
 
-SCOPES = ("org.read", "users.read", "news.read", "documents.read", "calendar.write")
+SCOPES = ("org.read", "users.read", "news.read", "documents.read",
+          "calendar.write", "sso.verify")
 INTEGRATION_RATE_LIMIT = "120 per minute"
 
 

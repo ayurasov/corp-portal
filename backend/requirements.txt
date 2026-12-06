@@ -7,3 +7,4 @@ pydantic>=2.7
 gunicorn>=22.0
 alembic
 ldap3
+itsdangerous

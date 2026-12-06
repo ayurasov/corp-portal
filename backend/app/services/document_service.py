@@ -107,3 +107,38 @@ def iter_chunks(blob_id: int, start: int = 0, end: int | None = None):
 def is_inline(doc: DocumentFile) -> bool:
     entry = ALLOWED_TYPES.get(_ext(doc.file_name))
     return bool(entry and entry[1])
+
+
+def user_focus_department(user) -> str | None:
+    """Подразделение пользователя через привязку к сотруднику."""
+    if user is None or user.employee_id is None:
+        return None
+    from app.models import Department, Employee
+
+    emp = db.session.get(Employee, user.employee_id)
+    if emp is None or emp.department_id is None:
+        return None
+    dept = db.session.get(Department, emp.department_id)
+    return dept.name if dept else None
+
+
+def can_see_document(user, doc: DocumentFile) -> bool:
+    """Видимость файла: управляющие документами видят всё; файлы без привязки
+    к положению — все; привязанные — по фокус-группам положения
+    («Вся компания» или подразделение пользователя)."""
+    from app.services.permission_service import has_capability
+
+    if user is None:
+        return False
+    if has_capability(user.id, "documents.manage"):
+        return True
+    if doc.policy_id is None:
+        return True
+    policy = doc.policy
+    if policy is None:
+        return True
+    groups = [g.strip() for g in (policy.focus_groups or "").split(";") if g.strip()]
+    if not groups or any(g.lower() in {"вся компания", "все"} for g in groups):
+        return True
+    dept = user_focus_department(user)
+    return bool(dept and dept in groups)

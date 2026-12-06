@@ -18,12 +18,31 @@ const editOpen = ref(false)
 const deleteTarget = ref(null)
 const form = ref({})
 const saving = ref(false)
+const navigating = ref(0)
 
 async function load() {
   const data = await repo.products()
   products.value = data.items
 }
 onMounted(load)
+
+/** Переход в продукт: для ssoEnabled получаем одноразовый токен и добавляем в URL. */
+async function productHref(p, event) {
+  if (!p.ssoEnabled || !p.url) return true
+  event.preventDefault()
+  navigating.value = p.id
+  try {
+    const { http } = await import('../repositories/http/apiClient')
+    const data = await http.get('/auth/sso-token')
+    const sep = p.url.includes('?') ? '&' : '?'
+    window.open(`${p.url}${sep}cp_sso=${encodeURIComponent(data.token)}`, '_blank', 'noopener')
+  } catch {
+    window.open(p.url, '_blank', 'noopener')
+  } finally {
+    navigating.value = 0
+  }
+  return false
+}
 
 function openCreate() {
   form.value = { id: null, name: '', url: '', description: '', icon: 'link', showOnHome: true, sortOrder: 100 }
@@ -81,8 +100,10 @@ async function confirmDelete() {
         <AppIcon :name="p.icon || 'link'" :size="20" />
       </div>
       <div style="min-width: 0; flex: 1">
-        <a v-if="p.url" :href="p.url" target="_blank" rel="noopener" style="font-weight: 600; color: var(--color-text); text-decoration: none">
-          {{ p.name }} <AppIcon name="external" :size="11" style="color: var(--color-primary)" />
+        <a v-if="p.url" :href="p.url" target="_blank" rel="noopener" style="font-weight: 600; color: var(--color-text); text-decoration: none" @click="productHref(p, $event)">
+          {{ p.name }}
+          <AppIcon :name="p.ssoEnabled ? 'link' : 'external'" :size="11" style="color: var(--color-primary)" />
+          <span v-if="p.ssoEnabled" class="tag" style="margin-left: 4px">SSO</span>
         </a>
         <div v-else style="font-weight: 600">{{ p.name }}</div>
         <div class="muted" style="font-size: 12.5px; margin-top: 3px">{{ p.description }}</div>
@@ -108,8 +129,11 @@ async function confirmDelete() {
         <label for="p-desc">Описание</label>
         <input id="p-desc" v-model="form.description" class="input" type="text" maxlength="300">
       </div>
-      <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 14px">
+      <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px">
         <input v-model="form.showOnHome" type="checkbox"> Показывать на главной
+      </label>
+      <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 14px">
+        <input v-model="form.ssoEnabled" type="checkbox"> Единый вход (SSO-токен в URL)
       </label>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
         <button class="btn" type="button" @click="editOpen = false">Отмена</button>

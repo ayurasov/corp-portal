@@ -17,6 +17,11 @@ def _current_login():
     return user.login if user else None
 
 
+def _current_user():
+    uid = session.get("user_id")
+    return db.session.get(User, uid) if uid else None
+
+
 def _payload(d: DocumentFile) -> dict:
     return {
         "id": d.id,
@@ -46,7 +51,9 @@ def list_documents():
         query = query.filter_by(category=category)
     if policy_id:
         query = query.filter_by(policy_id=int(policy_id))
-    items = query.order_by(DocumentFile.title).all()
+    user = _current_user()
+    items = [d for d in query.order_by(DocumentFile.title).all()
+             if document_service.can_see_document(user, d)]
     return jsonify(items=[_payload(d) for d in items])
 
 
@@ -55,10 +62,12 @@ def list_documents():
 def export_documents():
     from app.portal.routes import _csv_response
 
+    user = _current_user()
     rows = [
         [d.title, d.category or "", d.file_name, d.size, d.uploaded_by or "",
          d.created_at.strftime("%d.%m.%Y") if d.created_at else ""]
         for d in DocumentFile.query.order_by(DocumentFile.category, DocumentFile.title).all()
+        if document_service.can_see_document(user, d)
     ]
     return _csv_response(rows, ["Название", "Категория", "Файл", "Размер, байт",
                                 "Загрузил", "Дата"], "documents.csv")
@@ -67,15 +76,20 @@ def export_documents():
 @documents_bp.route("/categories", methods=["GET"])
 @login_required
 def categories():
+    user = _current_user()
     rows = db.session.query(DocumentFile.category).distinct().all()
-    return jsonify(items=sorted(r[0] for r in rows if r[0]))
+    visible_cats = {
+        d.category for d in DocumentFile.query.all()
+        if d.category and document_service.can_see_document(user, d)
+    }
+    return jsonify(items=sorted(c for c in visible_cats if c))
 
 
 @documents_bp.route("/<int:doc_id>/content", methods=["GET"])
 @login_required
 def content(doc_id):
     d = db.session.get(DocumentFile, doc_id)
-    if d is None:
+    if d is None or not document_service.can_see_document(_current_user(), d):
         return jsonify(error="not_found", message="Документ не найден"), 404
 
     etag = f'"{d.blob.sha256[:32]}"'

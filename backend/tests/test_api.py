@@ -4,6 +4,7 @@ import pytest
 
 from app import create_app
 from app.extensions import db as _db
+from app.models import User
 
 
 @pytest.fixture()
@@ -11,6 +12,7 @@ def app(tmp_path):
     app = create_app({
         "TESTING": True,
         "AUTO_CREATE": True,
+        "SECRET_KEY": "test-secret-key",
         "SQLALCHEMY_DATABASE_URI": f"sqlite:///{tmp_path / 'test.db'}",
         "SESSION_TYPE": "filesystem",
         "SESSION_FILE_DIR": str(tmp_path / "sessions"),
@@ -323,6 +325,96 @@ def test_vacation_push_and_exports(client):
     assert res.status_code == 200
     res = client.get("/api/documents/export")
     assert res.status_code == 200
+
+
+def test_document_focus_groups_visibility(client):
+    from app.extensions import db as _dbx
+    from app.models import Department, Employee, PolicyDocument
+    from app.services import document_service
+
+    with client.application.app_context():
+        # положение с фокус-группой конкретного отдела + файл
+        dept = Department(name="Секретный отдел")
+        _dbx.session.add(dept)
+        _dbx.session.flush()
+        emp = Employee(full_name="Секретов С. С.", department_id=dept.id)
+        _dbx.session.add(emp)
+        _dbx.session.flush()
+        policy = PolicyDocument(doc_type="Положение", title="Секретное положение",
+                                focus_groups="Секретный отдел")
+        _dbx.session.add(policy)
+        _dbx.session.flush()
+        from app.services import document_service as ds
+
+        secret = ds.save_document(title="секрет", file_name="secret.txt",
+                                  content=b"secret", policy_id=policy.id)
+        public = ds.save_document(title="публичный", file_name="public.txt", content=b"pub")
+        open_doc = PolicyDocument(doc_type="Положение", title="Открытое положение",
+                                  focus_groups="Вся компания")
+        _dbx.session.add(open_doc)
+        _dbx.session.flush()
+        open_file = ds.save_document(title="открытый-файл", file_name="open.txt",
+                                     content=b"open", policy_id=open_doc.id)
+        # привязываем demo-пользователя к «секретному» сотруднику
+        demo = User.query.filter_by(login="demo").first()
+        demo.employee_id = emp.id
+        _dbx.session.commit()
+        secret_id, public_id, open_id = secret.id, public.id, open_file.id
+
+    # admin (documents.manage) видит всё
+    _login(client)
+    res = client.get("/api/documents")
+    ids = {d["id"] for d in res.get_json()["items"]}
+    assert {secret_id, public_id, open_id} <= ids
+
+    # demo: сотрудник секретного отдела — видит секретный и открытый
+    _login(client, "demo", "demo123")
+    res = client.get("/api/documents")
+    ids = {d["id"] for d in res.get_json()["items"]}
+    assert secret_id in ids and open_id in ids and public_id in ids
+
+    # обычный пользователь без привязки к сотруднику — секретный скрыт
+    _login(client)
+    res = client.post("/api/users", json={"login": "nobody", "displayName": "Без отдела"})
+    nobody_id = res.get_json()["user"]["id"]
+    _login(client, "nobody", res.get_json()["temporaryPassword"])
+    res = client.get("/api/documents")
+    ids = {d["id"] for d in res.get_json()["items"]}
+    assert secret_id not in ids and open_id in ids
+    # и контент недоступен
+    assert client.get(f"/api/documents/{secret_id}/content").status_code == 404
+    assert client.get(f"/api/documents/{open_id}/content").status_code == 200
+
+    _login(client)
+    client.delete(f"/api/users/{nobody_id}")
+
+
+def test_sso_token_and_validation(client):
+    _login(client)
+    res = client.get("/api/auth/sso-token")
+    assert res.status_code == 200
+    token = res.get_json()["token"]
+
+    # валидация требует ключ со скоупом sso.verify
+    res = client.post("/api/integrations/keys", json={
+        "name": "Линейка", "app": "todo-planner", "scopes": ["sso.verify"]})
+    key_token = res.get_json()["token"]
+
+    res = client.post("/api/integrations/v1/sso/validate",
+                      headers={"Authorization": f"Bearer {key_token}"},
+                      json={"token": token})
+    assert res.status_code == 200
+    assert res.get_json()["login"] == "admin"
+
+    # битый токен
+    res = client.post("/api/integrations/v1/sso/validate",
+                      headers={"Authorization": f"Bearer {key_token}"},
+                      json={"token": "garbage"})
+    assert res.status_code == 401
+
+    # без ключа
+    assert client.post("/api/integrations/v1/sso/validate",
+                       json={"token": token}).status_code == 401
 
 
 def test_notifications_flow(client):

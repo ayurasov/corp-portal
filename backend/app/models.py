@@ -36,6 +36,7 @@ class ProductLink(db.Model):
     description = db.Column(db.String(300), default="")
     icon = db.Column(db.String(32), default="link")
     show_on_home = db.Column(db.Boolean, nullable=False, default=True)
+    sso_enabled = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     sort_order = db.Column(db.Integer, nullable=False, default=100)
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
 

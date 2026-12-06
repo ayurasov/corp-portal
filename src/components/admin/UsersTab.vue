@@ -7,10 +7,12 @@ import ConfirmModal from '../common/ConfirmModal.vue'
 import EmptyState from '../common/EmptyState.vue'
 import ModalBase from '../common/ModalBase.vue'
 import { repo } from '../../repositories'
+import { usePortalStore } from '../../stores/portalStore'
 import { useToastStore } from '../../stores/toastStore'
 import { getInitials, getAvatarColor } from '../../utils/avatar'
 
 const toast = useToastStore()
+const portal = usePortalStore()
 
 const users = ref([])
 const capabilities = ref([])
@@ -36,7 +38,10 @@ async function load() {
   users.value = data.items
   capabilities.value = data.capabilities
 }
-onMounted(load)
+onMounted(() => {
+  load()
+  if (!portal.employees.length) portal.fetchEmployees()
+})
 
 function openCreate() {
   form.value = { id: null, login: '', displayName: '', email: '', role: 'user', capabilities: [], employeeId: null }
@@ -189,6 +194,13 @@ function toggleCap(cap) {
             {{ CAP_LABELS[c] || c }}
           </label>
         </div>
+      </div>
+      <div class="field">
+        <label for="u-employee">Сотрудник справочника (для прав по подразделению)</label>
+        <select id="u-employee" v-model="form.employeeId" class="select">
+          <option :value="null">— не привязан —</option>
+          <option v-for="e in portal.employees" :key="e.id" :value="e.id">{{ e.fullName }} · {{ e.department || '—' }}</option>
+        </select>
       </div>
       <div v-if="form.id" class="field">
         <label style="display: flex; gap: 8px; align-items: center; font-size: 13px">

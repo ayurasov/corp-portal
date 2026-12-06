@@ -50,6 +50,34 @@ def login_hint():
     return jsonify(loginHint=corporate_auth.login_hint())
 
 
+def _sso_serializer():
+    from itsdangerous import URLSafeTimedSerializer
+
+    return URLSafeTimedSerializer(current_app.config["SECRET_KEY"], salt="cp.sso.v1")
+
+
+SSO_TOKEN_TTL = 60
+
+
+@auth_bp.route("/sso-token", methods=["GET"])
+@login_required
+@limiter.limit("30 per minute")
+def sso_token():
+    """Одноразовый SSO-токен для перехода в продукты линейки (60 секунд).
+
+    Продукт валидирует его на портале: POST /api/integrations/v1/sso/validate
+    (скоуп sso.verify) и входит от имени возвращённого пользователя.
+    """
+    user = db.session.get(User, current_user_id())
+    token = _sso_serializer().dumps({
+        "login": user.login,
+        "displayName": user.display_name,
+        "email": user.email,
+        "role": user.role,
+    })
+    return jsonify(token=token, expiresInSeconds=SSO_TOKEN_TTL)
+
+
 def _find_local(login_value):
     """Учётная запись по логину; если введён email — по email без учёта регистра."""
     user = User.query.filter_by(login=login_value).first()
