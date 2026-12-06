@@ -73,7 +73,12 @@ const showGroups = computed(() => !q.value.trim() && departments.value.length ==
       <h2>Сотрудники</h2>
       <div class="view-subtitle">Справочник организации: {{ portal.employees.length }} чел.</div>
     </div>
-    <ViewModeToggle v-model="mode" :modes="MODES" />
+    <div style="display: flex; gap: 8px; align-items: center">
+      <a class="btn" href="/api/employees/export" download style="text-decoration: none">
+        <AppIcon name="download" :size="14" /> CSV
+      </a>
+      <ViewModeToggle v-model="mode" :modes="MODES" />
+    </div>
   </div>
 
   <div class="toolbar">

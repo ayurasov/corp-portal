@@ -74,6 +74,9 @@ async function logout() {
     <div v-if="API_MODE === 'mock'" class="mode-badge">mock-режим</div>
 
     <div class="topbar-actions">
+      <button class="btn btn-icon btn-ghost" type="button" :aria-label="ui.theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'" :title="ui.theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'" @click="ui.toggleTheme()">
+        <AppIcon :name="ui.theme === 'dark' ? 'sun' : 'moon'" :size="16" />
+      </button>
       <NotificationBell />
       <div v-click-outside="() => (menuOpen = false)" style="position: relative">
         <div class="current-user" role="button" tabindex="0" @click="menuOpen = !menuOpen" @keydown.enter="menuOpen = !menuOpen">

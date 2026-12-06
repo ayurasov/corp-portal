@@ -272,6 +272,43 @@ table.grid tbody tr:hover td { background: #f8fafc; }
 .toast-success .info-icon { color: var(--color-success); }
 .toast-error .info-icon { color: var(--color-danger); }
 
+
+/* --- Тёмная тема (data-theme на <html>; ДНК линейки, WCAG-контраст) --- */
+html[data-theme='dark'] {
+  --color-bg: #10141c;
+  --color-surface: #1a2029;
+  --color-border: #2c3542;
+  --color-text: #e6eaf2;
+  --color-text-muted: #9aa5b5;
+  --color-primary: #6b93ff;
+  --color-primary-dark: #8aa9ff;
+  --color-danger: #ff6b70;
+  --color-success: #4cc382;
+  --color-warning: #f0b45c;
+  --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 6px 20px rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+html[data-theme='dark'] .btn:hover { background: #232b37; border-color: #3a4657; }
+html[data-theme='dark'] .btn-ghost:hover { background: #232b37; }
+html[data-theme='dark'] .nav-item:hover { background: #232b37; }
+html[data-theme='dark'] .nav-item.active { background: #24304a; }
+html[data-theme='dark'] .badge-low { background: #262e3a; color: #9aa5b5; }
+html[data-theme='dark'] .badge-medium { background: #24304a; color: #8aa9ff; }
+html[data-theme='dark'] .badge-high { background: #453526; color: #f0b45c; }
+html[data-theme='dark'] .badge-urgent { background: #472a2c; color: #ff8a8e; }
+html[data-theme='dark'] .badge-success { background: #1f3d2e; color: #4cc382; }
+html[data-theme='dark'] .tag { background: #262e3a; color: #b3bccb; }
+html[data-theme='dark'] table.grid tbody tr:hover td { background: #202734; }
+html[data-theme='dark'] .chip { background: #24304a; color: #8aa9ff; }
+html[data-theme='dark'] .info-item { background: #202734; }
+html[data-theme='dark'] .notif-item:hover { background: #232b37; }
+html[data-theme='dark'] .notif-item.unread { background: #20293e; }
+html[data-theme='dark'] .search-result:hover { background: #232b37; }
+html[data-theme='dark'] .current-user:hover { background: #232b37; }
+html[data-theme='dark'] .view-toggle button.active { background: #24304a; }
+html[data-theme='dark'] select { background-color: var(--color-surface); }
+
 /* --- Мобильная адаптация --- */
 @media (max-width: 768px) {
   html, body, #app { width: 100%; overflow-x: hidden; }

@@ -156,6 +156,37 @@ def get_employee(employee_id):
     return jsonify(_employee_payload(e))
 
 
+def _csv_response(rows, headers, file_name):
+    """CSV для Excel (RU): разделитель ';' + BOM."""
+    import csv
+    import io
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=";")
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow(row)
+    data = "\ufeff" + buf.getvalue()
+    return current_app.response_class(data, mimetype="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f"attachment; filename={file_name}",
+    })
+
+
+@portal_bp.route("/employees/export", methods=["GET"])
+@login_required
+def export_employees():
+    rows = [
+        [e.full_name, e.department.name if e.department else "",
+         e.position.name if e.position else "", e.email or "", e.phone or "",
+         e.phone_ext or "", e.telegram or "", e.work_mode or "", e.location or ""]
+        for e in Employee.query.filter_by(is_active=True)
+        .order_by(Employee.full_name).all()
+    ]
+    return _csv_response(rows, ["ФИО", "Подразделение", "Должность", "Email",
+                                "Телефон", "Вн. номер", "Telegram", "Режим", "Город"],
+                          "employees.csv")
+
+
 @portal_bp.route("/photos/<int:employee_id>.jpg", methods=["GET"])
 @login_required
 def employee_photo(employee_id):
