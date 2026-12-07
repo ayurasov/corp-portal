@@ -61,6 +61,53 @@ await shot('/infrastructure', 'infrastructure', { wait: 1500 })
 await shot('/media', 'media', { wait: 1500 })
 await shot('/stands', 'stands', { wait: 1500 })
 
+// Массовые операции: выбраны две записи, над таблицей панель (v1.6.0)
+await page.goto(`${BASE}/software`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(1500)
+const rowBoxes = page.locator('td.pick-cell input[type="checkbox"]')
+if (await rowBoxes.count() >= 2) {
+  await rowBoxes.nth(0).check()
+  await rowBoxes.nth(1).check()
+  await page.waitForTimeout(600)
+}
+await page.screenshot({ path: `${OUT}/bulk.png` })
+save('bulk')
+console.log('✓ bulk')
+
+// Извещения: лента с закреплением и непрочитанными (v1.6.0)
+await shot('/announcements', 'announcements', { wait: 1500 })
+
+// Визуальный редактор текста: предпросмотр в окне нового извещения (v1.6.0)
+await page.goto(`${BASE}/announcements`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(1200)
+const createButton = page.locator('button:has-text("Новое извещение"), button:has-text("Создать")').first()
+if (await createButton.count()) {
+  await createButton.click()
+  await page.waitForTimeout(600)
+  const editor = page.locator('.md-textarea').first()
+  if (await editor.count()) {
+    await editor.fill('## Порядок работы\n\n**Важно:** срок сдачи — до пятницы.\n\n- подготовить проект\n- согласовать с юристами\n\n> Напоминание придёт за день до срока.')
+    await page.locator('button:has-text("Предпросмотр")').first().click()
+    await page.waitForTimeout(500)
+  }
+}
+await page.screenshot({ path: `${OUT}/editor.png` })
+save('editor')
+console.log('✓ editor')
+await page.keyboard.press('Escape')
+
+// Настройки уведомлений: тихие часы и порог напоминаний (v1.6.0)
+await page.goto(`${BASE}/settings`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(1000)
+const notifTab = page.locator('button:has-text("Уведомления"), [role="tab"]:has-text("Уведомления")').first()
+if (await notifTab.count()) {
+  await notifTab.click()
+  await page.waitForTimeout(900)
+}
+await page.screenshot({ path: `${OUT}/notifications.png` })
+save('notifications')
+console.log('✓ notifications')
+
 // Администрирование: вкладка пользователей (фильтры, сводка, экспорт/импорт)
 await shot('/admin?tab=users', 'admin-users', { wait: 1500 })
 

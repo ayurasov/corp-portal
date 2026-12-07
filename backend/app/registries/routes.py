@@ -16,6 +16,13 @@ List7, List67): контрагенты, совместимое ПО, серве�
 Служебные поля source_id и source_created_at приходят из импорта со старого
 портала: через API они не принимаются и не редактируются, но sourceId виден
 в ответе списка — по нему запись опознаётся при переносе данных.
+
+Релиз 1.6.0 добавил массовые операции и выгрузку (общие для пяти реестров):
+
+  * POST /<реестр>/bulk — удаление или смена статуса сразу у нескольких
+    записей; пишется одно событие аудита на операцию;
+  * GET /<реестр>/export — выгрузка в CSV или XLSX с теми же фильтрами, что
+    и в списке, и (по желанию) только по выбранным записям.
 """
 
 import datetime as dt
@@ -29,6 +36,7 @@ from app.extensions import db
 from app.models import Counterparty, DemoStand, MediaMention, ServerNode, SoftwareItem
 from app.registries import registries_bp
 from app.services import audit
+from app.services.export_service import export_response
 from app.services.permission_service import require_capability
 from app.table_query import apply_page, parse_page, parse_per_page, parse_sort
 from app.text_utils import normalize_like, normalize_text
@@ -36,6 +44,14 @@ from app.text_utils import normalize_like, normalize_text
 # Коды ошибок ответа — как в остальных разделах портала.
 ERROR_INVALID = "invalid_request"
 ERROR_NOT_FOUND = "not_found"
+
+# Массовые операции: сколько записей можно обработать за один запрос.
+BULK_MAX_IDS = 1000
+EXPORT_MAX_IDS = 1000
+# Действия массовой операции.
+BULK_ACTIONS = ("delete", "status")
+# Форматы выгрузки.
+EXPORT_FORMATS = ("csv", "xlsx")
 
 
 @dataclass(frozen=True)
@@ -48,6 +64,14 @@ class EditField:
     limit: int = 0      # предел длины текста (0 — без предела)
     required: bool = False
     label: str = ""     # подпись поля в сообщении об ошибке
+
+
+@dataclass(frozen=True)
+class ExportColumn:
+    """Одна колонка выгрузки: заголовок в файле и колонка модели."""
+
+    header: str     # заголовок колонки (по-русски)
+    column: str     # колонка модели
 
 
 @dataclass(frozen=True)
@@ -69,6 +93,8 @@ class Registry:
     payload: object = None    # функция: модель → карточка для API
     extra_filter: object = None  # функция: (реестр, выборка, args) → выборка
     audit_key: str = ""       # опознавательное поле для журнала аудита
+    title: str = ""           # название реестра для выгрузки и интерфейса
+    columns: tuple = ()       # колонки выгрузки (ExportColumn)
 
 
 # --- карточки записей (camelCase) ---
@@ -200,6 +226,13 @@ COUNTERPARTIES = Registry(
     payload=_counterparty_payload,
     extra_filter=_counterparties_filter,
     audit_key="name",
+    title="Контрагенты",
+    columns=(
+        ExportColumn("Название", "name"),
+        ExportColumn("Контактное лицо", "contact_person"),
+        ExportColumn("Телефон", "phone"),
+        ExportColumn("Электронная почта", "email"),
+    ),
 )
 
 SOFTWARE = Registry(
@@ -231,6 +264,14 @@ SOFTWARE = Registry(
     default_sort="name",
     payload=_software_payload,
     audit_key="name",
+    title="Совместимое ПО",
+    columns=(
+        ExportColumn("Название", "name"),
+        ExportColumn("Категория", "category"),
+        ExportColumn("Статус", "status"),
+        ExportColumn("Технология", "technology"),
+        ExportColumn("Ссылки", "links"),
+    ),
 )
 
 INFRASTRUCTURE = Registry(
@@ -272,6 +313,17 @@ INFRASTRUCTURE = Registry(
     default_sort="internalIp",
     payload=_server_payload,
     audit_key="internalIp",
+    title="Серверная инфраструктура",
+    columns=(
+        ExportColumn("Внутренний адрес", "internal_ip"),
+        ExportColumn("Назначение", "purpose"),
+        ExportColumn("Платформа", "platform"),
+        ExportColumn("CPU", "cpu"),
+        ExportColumn("RAM", "ram"),
+        ExportColumn("SSD", "ssd"),
+        ExportColumn("HDD", "hdd"),
+        ExportColumn("RAID", "raid_config"),
+    ),
 )
 
 MEDIA = Registry(
@@ -297,6 +349,14 @@ MEDIA = Registry(
     payload=_media_payload,
     extra_filter=_media_filter,
     audit_key="url",
+    title="Контроль СМИ",
+    columns=(
+        ExportColumn("Дата публикации", "published_at"),
+        ExportColumn("Источник", "source"),
+        ExportColumn("Заголовок", "title"),
+        ExportColumn("Ссылка", "url"),
+        ExportColumn("Комментарий", "comment"),
+    ),
 )
 
 STANDS = Registry(
@@ -323,6 +383,14 @@ STANDS = Registry(
     default_sort="product",
     payload=_stand_payload,
     audit_key="product",
+    title="Демо-стенды",
+    columns=(
+        ExportColumn("Продукт", "product"),
+        ExportColumn("Статус", "status"),
+        ExportColumn("Контакт", "contact"),
+        ExportColumn("Занят до", "reserved_until"),
+        ExportColumn("Ссылка", "url"),
+    ),
 )
 
 
@@ -671,3 +739,220 @@ def update_stand(row_id):
 def delete_stand(row_id):
     """Удаление демо-стенда."""
     return _delete_response(STANDS, row_id)
+
+
+# --- массовые операции (релиз 1.6.0) ---
+
+
+def _parse_bulk_ids(raw):
+    """Список id из тела запроса: (ids, ответ-ошибка)."""
+    if not isinstance(raw, list) or not raw:
+        return None, _invalid("Укажите записи: ids должен быть непустым списком")
+    if len(raw) > BULK_MAX_IDS:
+        return None, _invalid(
+            f"Слишком много записей: не больше {BULK_MAX_IDS} за один запрос")
+    ids = []
+    for item in raw:
+        # bool — подкласс int, но таким id быть не может
+        if isinstance(item, bool) or not isinstance(item, int):
+            return None, _invalid("Список ids должен содержать целые числа")
+        ids.append(item)
+    return ids, None
+
+
+def _status_field(spec: Registry):
+    """Поле статуса реестра — по описанию редактируемых полей (None — нет)."""
+    for f in spec.fields:
+        if f.key == "status":
+            return f
+    return None
+
+
+def _status_values(spec: Registry) -> list:
+    """Допустимые статусы реестра — те, что уже встречаются в его записях.
+
+    Набор тот же, что показывают счётчики (facets) в ответе списка: интерфейс
+    предлагает выбрать статус из этого списка, и сервер проверяет значение
+    тем же набором.
+    """
+    rows = spec.model.query.with_entities(spec.model.status).distinct().all()
+    return sorted({value for (value,) in rows if value not in (None, "")})
+
+
+def _bulk_delete(spec: Registry, ids):
+    """Массовое удаление записей реестра. Несуществующие id пропускаются."""
+    rows = spec.model.query.filter(spec.model.id.in_(ids)).all()
+    count = len(rows)
+    for row in rows:
+        db.session.delete(row)
+    db.session.commit()
+    audit.log(f"{spec.name}.bulk_delete", spec.entity, None,
+              details={"count": count, "ids": ids})
+    return jsonify(updated=0, deleted=count)
+
+
+def _bulk_status(spec: Registry, ids, raw_value):
+    """Массовая смена статуса — только у реестров с полем статуса."""
+    status_field = _status_field(spec)
+    if status_field is None:
+        return _invalid("Смена статуса не поддерживается для этого реестра")
+    value = normalize_text(raw_value)
+    if not value or value not in _status_values(spec):
+        return _invalid("Недопустимый статус: выберите один из статусов реестра")
+    rows = spec.model.query.filter(spec.model.id.in_(ids)).all()
+    count = len(rows)
+    for row in rows:
+        setattr(row, status_field.column, value)
+    db.session.commit()
+    audit.log(f"{spec.name}.bulk_status", spec.entity, None,
+              details={"count": count, "value": value, "ids": ids})
+    return jsonify(updated=count, deleted=0)
+
+
+def _bulk_response(spec: Registry):
+    """Массовая операция над записями реестра.
+
+    Тело запроса: {ids: [1, 2, 3], action: "delete" | "status", value?: "..."}.
+    Ответ: {updated: N, deleted: N} — сколько записей затронуто операцией.
+    Записи с несуществующими id пропускаются.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = {}
+    ids, error = _parse_bulk_ids(data.get("ids"))
+    if error is not None:
+        return error
+    action = str(data.get("action") or "").strip().lower()
+    if action not in BULK_ACTIONS:
+        return _invalid("Неизвестное действие: доступны «delete» и «status»")
+    if action == "delete":
+        return _bulk_delete(spec, ids)
+    return _bulk_status(spec, ids, data.get("value"))
+
+
+@registries_bp.route("/counterparties/bulk", methods=["POST"])
+@require_capability("registries.manage")
+def bulk_counterparties():
+    """Массовое удаление контрагентов (смена статуса не поддерживается)."""
+    return _bulk_response(COUNTERPARTIES)
+
+
+@registries_bp.route("/software/bulk", methods=["POST"])
+@require_capability("registries.manage")
+def bulk_software():
+    """Массовое удаление или смена статуса записей о ПО."""
+    return _bulk_response(SOFTWARE)
+
+
+@registries_bp.route("/infrastructure/bulk", methods=["POST"])
+@require_capability("registries.manage")
+@require_capability("infra.view")
+def bulk_infrastructure():
+    """Массовые операции с реестром инфраструктуры — по обоим полномочиям."""
+    return _bulk_response(INFRASTRUCTURE)
+
+
+@registries_bp.route("/media/bulk", methods=["POST"])
+@require_capability("registries.manage")
+def bulk_media():
+    """Массовое удаление упоминаний в СМИ (смена статуса не поддерживается)."""
+    return _bulk_response(MEDIA)
+
+
+@registries_bp.route("/stands/bulk", methods=["POST"])
+@require_capability("registries.manage")
+def bulk_stands():
+    """Массовое удаление или смена статуса демо-стендов."""
+    return _bulk_response(STANDS)
+
+
+# --- выгрузка (релиз 1.6.0) ---
+
+
+def _parse_ids_param(raw):
+    """Список id из строки «1,2,3»: (ids, ответ-ошибка).
+
+    None — параметр не задан (выгружается весь отфильтрованный набор).
+    """
+    if raw is None:
+        return None, None
+    text = str(raw).strip()
+    if not text:
+        return None, None
+    ids = []
+    for part in (item.strip() for item in text.split(",")):
+        if not part or not all(char in "0123456789" for char in part):
+            return None, _invalid("Список ids должен содержать целые числа")
+        ids.append(int(part))
+    if len(ids) > EXPORT_MAX_IDS:
+        return None, _invalid(
+            f"Слишком много записей: не больше {EXPORT_MAX_IDS} за один запрос")
+    return ids, None
+
+
+def _export_response(spec: Registry):
+    """Выгрузка реестра в CSV или XLSX.
+
+    Параметры: format=csv|xlsx, фильтры списка (q и прочие) и необязательный
+    ids=1,2,3. Без ids выгружается весь отфильтрованный набор, без
+    постраничной нарезки; с ids — только перечисленные записи.
+    """
+    fmt = (request.args.get("format") or "csv").strip().lower()
+    if fmt not in EXPORT_FORMATS:
+        return _invalid("Неизвестный формат выгрузки: доступны csv и xlsx")
+    ids, error = _parse_ids_param(request.args.get("ids"))
+    if error is not None:
+        return error
+    query = spec.model.query
+    if ids is None:
+        term = normalize_like(request.args.get("q"))
+        if term:
+            query = query.filter(_search(
+                [getattr(spec.model, c) for c in spec.search_columns], term))
+        query = _apply_filters(spec, query, request.args)
+    else:
+        query = query.filter(spec.model.id.in_(ids))
+    order, _key, _direction = parse_sort(
+        request.args, spec.sort_columns,
+        default_key=spec.default_sort, default_dir=spec.default_dir)
+    query = query.order_by(*order, spec.model.id.asc())
+    rows = query.all()
+    headers = [column.header for column in spec.columns]
+    data = [[getattr(row, column.column) for column in spec.columns] for row in rows]
+    return export_response(data, headers, spec.name, fmt=fmt, sheet_title=spec.title)
+
+
+@registries_bp.route("/counterparties/export", methods=["GET"])
+@login_required
+def export_counterparties():
+    """Выгрузка контрагентов в CSV или XLSX."""
+    return _export_response(COUNTERPARTIES)
+
+
+@registries_bp.route("/software/export", methods=["GET"])
+@login_required
+def export_software():
+    """Выгрузка совместимого ПО в CSV или XLSX."""
+    return _export_response(SOFTWARE)
+
+
+@registries_bp.route("/infrastructure/export", methods=["GET"])
+@login_required
+@require_capability("infra.view")
+def export_infrastructure():
+    """Выгрузка серверной инфраструктуры — по полномочию infra.view."""
+    return _export_response(INFRASTRUCTURE)
+
+
+@registries_bp.route("/media/export", methods=["GET"])
+@login_required
+def export_media():
+    """Выгрузка упоминаний в СМИ в CSV или XLSX."""
+    return _export_response(MEDIA)
+
+
+@registries_bp.route("/stands/export", methods=["GET"])
+@login_required
+def export_stands():
+    """Выгрузка демо-стендов в CSV или XLSX."""
+    return _export_response(STANDS)

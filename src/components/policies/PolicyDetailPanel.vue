@@ -9,6 +9,7 @@ import AttachmentGallery from '../common/AttachmentGallery.vue'
 import EmptyState from '../common/EmptyState.vue'
 import FilePreviewModal from '../common/FilePreviewModal.vue'
 import ModalBase from '../common/ModalBase.vue'
+import RichText from '../common/RichText.vue'
 import StatusBadge from '../StatusBadge.vue'
 import { repo } from '../../repositories'
 import { useUiStore } from '../../stores/uiStore'
@@ -100,7 +101,10 @@ const galleryDocs = computed(() => galleryItems.value.filter((f) => !galleryMedi
       </div>
 
       <h4 style="margin: 0 0 8px; font-size: 14px">Описание</h4>
-      <p style="margin: 0 0 18px; font-size: 13.5px; line-height: 1.55; color: #374151">{{ policy.description || '—' }}</p>
+      <div style="margin: 0 0 18px; font-size: 13.5px; line-height: 1.55; color: #374151">
+        <RichText v-if="policy.description" :source="policy.description" />
+        <span v-else>—</span>
+      </div>
 
       <h4 style="margin: 0 0 8px; font-size: 14px">Файлы</h4>
       <EmptyState v-if="!files.length" icon="file" title="Файлы не прикреплены" hint="Загрузить файл можно в разделе «Документы»" />

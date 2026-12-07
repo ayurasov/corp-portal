@@ -1,14 +1,15 @@
-"""API документов: библиотека, стриминг с Range, загрузка (админ)."""
+"""API документов: библиотека, стриминг с Range, загрузка (documents.manage)."""
 
 from urllib.parse import quote
 
 from flask import jsonify, make_response, request, session
 
-from app.auth.security import admin_required, login_required
+from app.auth.security import login_required
 from app.documents import documents_bp
 from app.extensions import db
 from app.models import DocumentFile, PolicyDocument, User
 from app.services import audit, document_service, notification_service
+from app.services.permission_service import require_capability
 
 
 def _current_login():
@@ -35,7 +36,15 @@ def _payload(d: DocumentFile) -> dict:
         "createdAt": d.created_at.isoformat() if d.created_at else None,
         "inline": document_service.is_inline(d),
         "contentUrl": f"/api/documents/{d.id}/content",
+        "description": d.description or "",
+        "archivedAt": d.archived_at.isoformat() if d.archived_at else None,
+        "archived": d.archived_at is not None,
     }
+
+
+def _archived_requested() -> bool:
+    """Запрошен ли архивный режим списка (?archived=1)."""
+    return (request.args.get("archived") or "").strip().lower() in ("1", "true")
 
 
 @documents_bp.route("", methods=["GET"])
@@ -56,6 +65,8 @@ def list_documents():
     user = _current_user()
     # видимость — условием запроса: иначе не посчитать общее число
     query = query.filter(document_service.visible_documents_filter(user))
+    # по умолчанию — действующие документы; с ?archived=1 — архивные
+    query = query.filter(document_service.archived_filter(_archived_requested()))
     order, _sort_key, _sort_dir = parse_sort(
         request.args,
         {"title": DocumentFile.title, "size": DocumentFile.size,
@@ -76,12 +87,15 @@ def export_documents():
     user = _current_user()
     rows = [
         [d.title, d.category or "", d.file_name, d.size, d.uploaded_by or "",
+         d.description or "",
          d.created_at.strftime("%d.%m.%Y") if d.created_at else ""]
-        for d in DocumentFile.query.order_by(DocumentFile.category, DocumentFile.title).all()
+        for d in DocumentFile.query
+        .filter(document_service.archived_filter(False))
+        .order_by(DocumentFile.category, DocumentFile.title).all()
         if document_service.can_see_document(user, d)
     ]
     return _csv_response(rows, ["Название", "Категория", "Файл", "Размер, байт",
-                                "Загрузил", "Дата"], "documents.csv")
+                                "Загрузил", "Описание", "Дата"], "documents.csv")
 
 
 @documents_bp.route("/categories", methods=["GET"])
@@ -168,13 +182,14 @@ def content(doc_id):
 
 
 @documents_bp.route("", methods=["POST"])
-@admin_required
+@require_capability("documents.manage")
 def upload():
     file = request.files.get("file")
     if file is None or not file.filename:
         return jsonify(error="invalid_request", message="Файл не передан"), 400
     title = (request.form.get("title") or "").strip() or file.filename
     category = (request.form.get("category") or "").strip()
+    description = (request.form.get("description") or "").strip()
     policy_id = request.form.get("policyId")
     try:
         d = document_service.save_document(
@@ -182,6 +197,7 @@ def upload():
             file_name=file.filename,
             content=file.read(),
             category=category,
+            description=description,
             policy_id=int(policy_id) if policy_id else None,
             uploaded_by=_current_login(),
         )
@@ -196,9 +212,10 @@ def upload():
 
 
 @documents_bp.route("/<int:doc_id>", methods=["PATCH"])
-@admin_required
+@require_capability("documents.manage")
 def update(doc_id):
-    """Правка карточки документа: название, категория, привязка к положению.
+    """Правка карточки документа: название, категория, описание, привязка
+    к положению.
 
     Сам файл не заменяется — для этого документ загружают заново:
     подменять содержимое у уже разосланного документа опаснее, чем
@@ -221,6 +238,11 @@ def update(doc_id):
         if category != (d.category or ""):
             changed.append("category")
         d.category = category or None
+    if "description" in data:
+        description = (data.get("description") or "").strip()[:document_service.MAX_DESCRIPTION]
+        if description != (d.description or ""):
+            changed.append("description")
+        d.description = description
     if "policyId" in data:
         policy_id = data.get("policyId")
         try:
@@ -238,8 +260,36 @@ def update(doc_id):
     return jsonify(_payload(d))
 
 
+@documents_bp.route("/<int:doc_id>/archive", methods=["POST"])
+@require_capability("documents.manage")
+def archive(doc_id):
+    """Убрать документ в архив: он скрыт из списка, но не удалён."""
+    d = db.session.get(DocumentFile, doc_id)
+    if d is None:
+        return jsonify(error="not_found", message="Документ не найден"), 404
+    if d.archived_at is None:
+        document_service.archive_document(d)
+        db.session.commit()
+        audit.log("documents.archived", "document", d.id, details={"file": d.file_name})
+    return jsonify(_payload(d))
+
+
+@documents_bp.route("/<int:doc_id>/restore", methods=["POST"])
+@require_capability("documents.manage")
+def restore(doc_id):
+    """Вернуть документ из архива в общий список."""
+    d = db.session.get(DocumentFile, doc_id)
+    if d is None:
+        return jsonify(error="not_found", message="Документ не найден"), 404
+    if d.archived_at is not None:
+        document_service.restore_document(d)
+        db.session.commit()
+        audit.log("documents.restored", "document", d.id, details={"file": d.file_name})
+    return jsonify(_payload(d))
+
+
 @documents_bp.route("/<int:doc_id>", methods=["DELETE"])
-@admin_required
+@require_capability("documents.manage")
 def delete(doc_id):
     d = db.session.get(DocumentFile, doc_id)
     if d is None:

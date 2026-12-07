@@ -1,18 +1,19 @@
 """Данные портала: извещения, сотрудники, реестры, справочники."""
 
 import datetime as dt
+import inspect
 import os
 
 from flask import current_app, jsonify, request, send_from_directory
 from sqlalchemy import or_
 from sqlalchemy.orm import aliased
 
-from app.auth.security import admin_required, current_user_id, login_required
+from app.auth.security import current_user_id, login_required
 from app.services import audit, notification_service
 from app.services.permission_service import require_capability
 from app.extensions import db
-from app.models import (Announcement, CorrespondenceRecord, Department, Duty,
-                        Employee, PolicyDocument, Position)
+from app.models import (Announcement, AnnouncementRead, CorrespondenceRecord,
+                        Department, Duty, Employee, PolicyDocument, Position)
 from app.portal import portal_bp
 from app.table_query import (
     apply_page, natural_number_key, parse_page, parse_per_page, parse_sort,
@@ -116,38 +117,107 @@ def _duty_payload(d: Duty) -> dict:
 def list_announcements():
     """Лента извещений.
 
+    Порядок: сначала закреплённые, затем новые по дате публикации.
     Параметр limit — обратная совместимость (лента главной страницы).
     Если задана постраничная выдача (page/perPage), сортировка и
     отбор выполняются в базе, а ответ содержит общее число записей.
+    Параметр unread=1 оставляет только непрочитанные текущим пользователем.
     """
+    read_ids = _read_announcement_ids(current_user_id())
+    query = Announcement.query
+    if _unread_requested() and read_ids:
+        query = query.filter(Announcement.id.notin_(read_ids))
+
     if request.args.get("page") or request.args.get("perPage"):
         order, _sort_key, _sort_dir = parse_sort(
             request.args, ANNOUNCEMENT_SORT, default_key="publishedAt",
             default_dir="desc")
-        query = Announcement.query.order_by(*order, Announcement.id.asc())
+        query = query.order_by(Announcement.is_pinned.desc(), *order,
+                               Announcement.id.asc())
         page = parse_page(request.args.get("page"))
         per_page = parse_per_page(request.args.get("perPage"))
         items, meta = apply_page(query, page=page, per_page=per_page)
-        return jsonify(items=[_announcement_payload(a) for a in items], **meta)
+        return jsonify(items=[_announcement_payload(a, read_ids) for a in items], **meta)
 
     limit = min(int(request.args.get("limit", 20) or 20), 100)
-    items = Announcement.query.order_by(Announcement.published_at.desc()).limit(limit).all()
-    return jsonify(items=[_announcement_payload(a) for a in items])
+    items = (query.order_by(Announcement.is_pinned.desc(),
+                            Announcement.published_at.desc(),
+                            Announcement.id.asc()).limit(limit).all())
+    return jsonify(items=[_announcement_payload(a, read_ids) for a in items])
 
 
-def _announcement_payload(a: Announcement) -> dict:
+def _unread_requested() -> bool:
+    """Запрошен ли отбор непрочитанных извещений (?unread=1)."""
+    return (request.args.get("unread") or "").strip().lower() in ("1", "true")
+
+
+def _read_announcement_ids(user_id) -> set[int]:
+    """Идентификаторы извещений, отмеченных прочитанными пользователем."""
+    if not user_id:
+        return set()
+    rows = (AnnouncementRead.query
+            .with_entities(AnnouncementRead.announcement_id)
+            .filter_by(user_id=user_id).all())
+    return {aid for (aid,) in rows}
+
+
+def _announcement_payload(a: Announcement, read_ids: set[int] | None = None) -> dict:
     return {
         "id": a.id,
         "title": a.title,
         "body": a.body,
         "isImportant": a.is_important,
+        "isPinned": bool(a.is_pinned),
+        "isRead": bool(read_ids and a.id in read_ids),
         "authorName": a.author_name,
         "publishedAt": a.published_at.isoformat(),
     }
 
 
+@portal_bp.route("/announcements/<int:announcement_id>/read", methods=["POST"])
+@login_required
+def mark_announcement_read(announcement_id):
+    """Отметить извещение прочитанным. Повторный вызов ничего не меняет."""
+    a = db.session.get(Announcement, announcement_id)
+    if a is None:
+        return jsonify(error="not_found", message="Извещение не найдено"), 404
+    user_id = current_user_id()
+    mark = AnnouncementRead.query.filter_by(user_id=user_id,
+                                            announcement_id=announcement_id).first()
+    if mark is None:
+        db.session.add(AnnouncementRead(user_id=user_id, announcement_id=announcement_id))
+        db.session.commit()
+    return jsonify(ok=True)
+
+
+@portal_bp.route("/announcements/read-all", methods=["POST"])
+@login_required
+def mark_all_announcements_read():
+    """Отметить прочитанными все извещения текущего пользователя."""
+    user_id = current_user_id()
+    read_ids = _read_announcement_ids(user_id)
+    marked = 0
+    for a in Announcement.query.order_by(Announcement.id.asc()).all():
+        if a.id in read_ids:
+            continue
+        db.session.add(AnnouncementRead(user_id=user_id, announcement_id=a.id))
+        marked += 1
+    if marked:
+        db.session.commit()
+    return jsonify(marked=marked)
+
+
+@portal_bp.route("/announcements/unread-count", methods=["GET"])
+@login_required
+def announcements_unread_count():
+    """Счётчик непрочитанных извещений текущего пользователя."""
+    read_ids = _read_announcement_ids(current_user_id())
+    total = Announcement.query.count()
+    return jsonify(count=max(0, total - len(read_ids)))
+
+
 @portal_bp.route("/announcements", methods=["POST"])
-@admin_required
+@require_capability("news.manage")
 def create_announcement():
     data = request.get_json(silent=True) or {}
     title = (data.get("title") or "").strip()
@@ -158,17 +228,32 @@ def create_announcement():
         title=title[:200],
         body=body,
         is_important=bool(data.get("isImportant")),
+        is_pinned=bool(data.get("isPinned")),
         author_name=data.get("authorName") or "Администрация",
     )
     db.session.add(a)
     db.session.commit()
     audit.log("news.created", "announcement", a.id, details={"title": a.title})
-    notification_service.notify_all("news.published", a.title, a.body[:300])
+    _notify_announcement_published(a)
     return jsonify(id=a.id), 201
 
 
+def _notify_announcement_published(a: Announcement) -> int:
+    """Уведомить подписчиков о публикации извещения.
+
+    В уведомлении — ссылка на раздел извещений портала. Параметр link
+    в сигнатуре notify_all появляется вместе с поддержкой переходов;
+    пока его нет — уведомление уходит без ссылки.
+    """
+    kwargs = {}
+    if "link" in inspect.signature(notification_service.notify_all).parameters:
+        kwargs["link"] = "/announcements"
+    return notification_service.notify_all("news.published", a.title, a.body[:300],
+                                           **kwargs)
+
+
 @portal_bp.route("/announcements/<int:announcement_id>", methods=["PATCH"])
-@admin_required
+@require_capability("news.manage")
 def update_announcement(announcement_id):
     a = db.session.get(Announcement, announcement_id)
     if a is None:
@@ -183,18 +268,23 @@ def update_announcement(announcement_id):
         a.body = normalize_text(data.get("body"))
     if "isImportant" in data:
         a.is_important = bool(data.get("isImportant"))
+    if "isPinned" in data:
+        a.is_pinned = bool(data.get("isPinned"))
     db.session.commit()
     audit.log("news.updated", "announcement", a.id)
     return "", 204
 
 
 @portal_bp.route("/announcements/<int:announcement_id>", methods=["DELETE"])
-@admin_required
+@require_capability("news.manage")
 def delete_announcement(announcement_id):
     a = db.session.get(Announcement, announcement_id)
     if a is None:
         return jsonify(error="not_found", message="Извещение не найдено"), 404
     audit.log("news.deleted", "announcement", a.id)
+    # отметки о прочтении живут своей таблицей — чистим их вместе с извещением
+    AnnouncementRead.query.filter_by(announcement_id=announcement_id).delete(
+        synchronize_session=False)
     db.session.delete(a)
     db.session.commit()
     return "", 204

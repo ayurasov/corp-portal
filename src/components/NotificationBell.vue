@@ -1,18 +1,23 @@
 <script setup>
 /** Колокольчик уведомлений: дропдаун со списком + настройки типов. */
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import AppIcon from './common/AppIcon.vue'
 import ModalBase from './common/ModalBase.vue'
+import NotificationSettingsForm from './common/NotificationSettingsForm.vue'
 import { repo } from '../repositories'
 import { useNotificationsStore } from '../stores/notificationsStore'
 
 const notifications = useNotificationsStore()
+const router = useRouter()
 
 const open = ref(false)
 const settingsOpen = ref(false)
-const catalogue = ref([])
-const settings = ref({})
+/** Настройки уведомлений пользователя (ответ GET /notifications/settings). */
+const settingsPayload = ref(null)
+/** Текущее время — для пересчёта тихих часов (обновляется при опросе). */
+const now = ref(new Date())
 
 let timer = null
 /** Признак активного запроса: две ленты не должны приходить одновременно */
@@ -46,9 +51,20 @@ function onWindowFocus() {
   refresh()
 }
 
+/** Загрузка настроек: из них берутся тихие часы. */
+async function loadSettings() {
+  try {
+    settingsPayload.value = await repo.notificationSettings()
+  } catch {
+    /* тихие часы просто не применятся — колокольчик работает как раньше */
+  }
+}
+
 onMounted(() => {
   refresh()
+  loadSettings()
   timer = setInterval(() => {
+    now.value = new Date()
     if (isTabVisible()) refresh()
   }, 60000)
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -65,9 +81,53 @@ function toggle() {
   if (open.value) refresh()
 }
 
-/** Клик по уведомлению (мышь или клавиатура) — отмечает его прочитанным. */
+/** Время «HH:MM» в минутах от полуночи; null — значение не разобрано. */
+function parseTime(value) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || ''))
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours > 23 || minutes > 59) return null
+  return hours * 60 + minutes
+}
+
+/**
+ * Действуют ли тихие часы сейчас (по локальному времени пользователя).
+ * Диапазон может переходить через полночь (22:00 → 08:00).
+ */
+function isQuietNow(quietHours, date) {
+  if (!quietHours || !quietHours.enabled) return false
+  const from = parseTime(quietHours.from)
+  const to = parseTime(quietHours.to)
+  if (from === null || to === null || from === to) return false
+  const minutes = date.getHours() * 60 + date.getMinutes()
+  return from < to
+    ? minutes >= from && minutes < to
+    : minutes >= from || minutes < to
+}
+
+const quietActive = computed(() => isQuietNow(settingsPayload.value?.quietHours, now.value))
+/** Пометка в списке уведомлений: до какого времени действуют тихие часы. */
+const quietUntil = computed(() => settingsPayload.value?.quietHours?.to || '')
+/** Подсказка на кнопке; в тихие часы подсказки не показываются. */
+const bellTitle = computed(() => {
+  if (quietActive.value) return ''
+  return notifications.unread
+    ? `Уведомления: ${notifications.unread} непрочитанных`
+    : 'Уведомления'
+})
+
+/**
+ * Клик по уведомлению (мышь или клавиатура).
+ * Уведомление со ссылкой ведёт в раздел портала, без ссылки — только
+ * отметка прочтения.
+ */
 function openNotification(n) {
   if (!n.read) notifications.markRead(n.id)
+  if (n.link) {
+    open.value = false
+    router.push(n.link)
+  }
 }
 
 function fmt(iso) {
@@ -79,34 +139,41 @@ function fmt(iso) {
   return d.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' })
 }
 
-async function openSettings() {
+function openSettings() {
   open.value = false
-  const data = await repo.notificationSettings()
-  catalogue.value = data.catalogue
-  settings.value = { ...data.settings }
   settingsOpen.value = true
 }
 
-async function saveSettings() {
-  await repo.updateNotificationSettings(settings.value)
+/** Настройки сохранились — тихие часы применяются сразу. */
+function onSettingsSaved(next) {
+  settingsPayload.value = { ...(settingsPayload.value || {}), ...next }
   settingsOpen.value = false
-  await notifications.fetch()
+  // подписи типов зависят от порога напоминаний — обновляем каталог
+  loadSettings()
 }
 </script>
 
 <template>
   <div v-click-outside="() => (open = false)" style="position: relative">
-    <button class="btn btn-icon btn-ghost" type="button" aria-label="Уведомления" style="min-width: 36px" @click="toggle">
+    <button
+      class="btn btn-icon btn-ghost"
+      type="button"
+      aria-label="Уведомления"
+      :title="bellTitle"
+      style="min-width: 36px"
+      @click="toggle"
+    >
       <AppIcon name="bell" :size="17" />
-      <span v-if="notifications.unread" class="notif-counter">{{ notifications.unread > 99 ? '99+' : notifications.unread }}</span>
+      <span v-if="notifications.unread && !quietActive" class="notif-counter">{{ notifications.unread > 99 ? '99+' : notifications.unread }}</span>
     </button>
 
     <div v-if="open" class="card notif-dropdown scroll-thin">
       <div style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--color-border)">
         <strong style="font-size: 13px">Уведомления</strong>
-        <span v-if="notifications.unread" class="badge badge-medium">{{ notifications.unread }}</span>
+        <span v-if="notifications.unread && !quietActive" class="badge badge-medium">{{ notifications.unread }}</span>
+        <span v-if="quietActive" class="notif-quiet">Тихие часы до {{ quietUntil }}</span>
         <div style="margin-left: auto; display: flex; gap: 4px">
-          <button class="btn btn-sm btn-ghost" type="button" @click="openSettings" title="Настройки">
+          <button class="btn btn-sm btn-ghost" type="button" :title="quietActive ? '' : 'Настройки'" @click="openSettings">
             <AppIcon name="settings" :size="13" />
           </button>
           <button v-if="notifications.unread" class="btn btn-sm btn-ghost" type="button" @click="notifications.markAllRead()">
@@ -139,14 +206,7 @@ async function saveSettings() {
   </div>
 
   <ModalBase v-if="settingsOpen" title="Настройки уведомлений" @close="settingsOpen = false">
-    <label v-for="c in catalogue" :key="c.type" style="display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 5px 0">
-      <input v-model="settings[c.type]" type="checkbox">
-      {{ c.label }}
-    </label>
-    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px">
-      <button class="btn" type="button" @click="settingsOpen = false">Отмена</button>
-      <button class="btn btn-primary" type="button" @click="saveSettings">Сохранить</button>
-    </div>
+    <NotificationSettingsForm :settings="settingsPayload" @saved="onSettingsSaved" />
   </ModalBase>
 </template>
 
@@ -168,6 +228,8 @@ async function saveSettings() {
 .notif-title { font-size: 13px; font-weight: 600; }
 .notif-body { font-size: 12.5px; color: #4b5568; margin-top: 2px; }
 .notif-time { font-size: 11px; margin-top: 3px; }
+/* Пометка о тихих часах в шапке списка уведомлений */
+.notif-quiet { font-size: 11px; color: var(--color-text-muted); }
 @media (max-width: 768px) {
   .notif-dropdown { position: fixed; left: 8px; right: 8px; top: 64px; width: auto; }
 }

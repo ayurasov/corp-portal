@@ -6,13 +6,13 @@
  * Настройки вида хранятся в профиле (preferencesStore): применяются сразу и
  * сохраняются на сервере — переносятся между устройствами.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import NotificationSettingsForm from '../components/common/NotificationSettingsForm.vue'
 import ViewSettingsPanel from '../components/common/ViewSettingsPanel.vue'
 import WhatsNewModal from '../components/common/WhatsNewModal.vue'
 import { ORG_NAME } from '../config/orgName'
-import { repo } from '../repositories'
 import { usePreferencesStore } from '../stores/preferencesStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import packageJson from '../../package.json'
@@ -89,48 +89,11 @@ function saveViewSettings(next) {
 }
 
 /* --- Вкладка «Уведомления» --- */
-/* Тот же серверный механизм, что у колокольчика (GET/PUT /notifications/settings). */
-const notificationCatalogue = ref([])
-const notificationSettings = ref({})
-const notificationsLoading = ref(false)
-const notificationsSaving = ref(false)
-const notificationsSaved = ref(false)
-const notificationsError = ref('')
-
-async function loadNotificationSettings() {
-  notificationsLoading.value = true
-  notificationsError.value = ''
-  try {
-    const data = await repo.notificationSettings()
-    notificationCatalogue.value = data?.catalogue || []
-    notificationSettings.value = { ...(data?.settings || {}) }
-  } catch (err) {
-    notificationsError.value = err?.payload?.message || 'Не удалось загрузить настройки уведомлений'
-  } finally {
-    notificationsLoading.value = false
-  }
-}
-
-async function saveNotificationSettings() {
-  notificationsSaving.value = true
-  notificationsError.value = ''
-  try {
-    await repo.updateNotificationSettings(notificationSettings.value)
-    notificationsSaved.value = true
-    setTimeout(() => { notificationsSaved.value = false }, 2000)
-  } catch (err) {
-    notificationsError.value = err?.payload?.message || 'Не удалось сохранить настройки уведомлений'
-  } finally {
-    notificationsSaving.value = false
-  }
-}
+/* Общая форма уведомлений (та же, что в модальном окне колокольчика):
+   загрузка, проверка и сохранение собраны в компоненте. */
 
 /* --- Вкладка «О программе» --- */
 const whatsNewOpen = ref(false)
-
-onMounted(() => {
-  loadNotificationSettings()
-})
 </script>
 
 <template>
@@ -194,40 +157,12 @@ onMounted(() => {
   >
     <h3>Уведомления</h3>
     <p class="settings-hint">
-      Какие события приходят в колокольчик. Настройки хранятся в профиле
-      и действуют на всех устройствах.
+      Какие события приходят в колокольчик, тихие часы и порог напоминаний
+      о днях рождения. Настройки хранятся в профиле и действуют на всех
+      устройствах.
     </p>
 
-    <div v-if="notificationsLoading" class="muted">Загружаем настройки уведомлений…</div>
-
-    <template v-else>
-      <label
-        v-for="item in notificationCatalogue"
-        :key="item.type"
-        class="notification-row"
-      >
-        <input v-model="notificationSettings[item.type]" type="checkbox">
-        {{ item.label }}
-      </label>
-
-      <p v-if="!notificationCatalogue.length && !notificationsError" class="muted">
-        Сервер не вернул список типов уведомлений.
-      </p>
-
-      <div class="settings-actions">
-        <button
-          class="btn btn-primary btn-sm"
-          type="button"
-          :disabled="notificationsSaving"
-          @click="saveNotificationSettings"
-        >
-          {{ notificationsSaving ? 'Сохранение…' : 'Сохранить' }}
-        </button>
-        <span v-if="notificationsSaved" class="status-saved">Сохранено</span>
-      </div>
-
-      <p v-if="notificationsError" class="settings-error">{{ notificationsError }}</p>
-    </template>
+    <NotificationSettingsForm />
   </section>
 
   <!-- Вкладка «О программе» -->
@@ -296,15 +231,6 @@ onMounted(() => {
 .settings-hint { font-size: 12px; color: var(--color-text-muted); line-height: 1.5; margin: 0 0 12px; }
 .settings-actions { display: flex; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
 .settings-actions .btn { text-decoration: none; }
-.notification-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  padding: 5px 0;
-  cursor: pointer;
-}
-.notification-row input { accent-color: var(--color-primary); }
 /* Индикаторы состояния */
 .settings-status { font-size: 12.5px; min-height: 18px; }
 .status-saving { color: var(--color-text-muted); }

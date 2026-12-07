@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
+import MarkdownEditor from '../common/MarkdownEditor.vue'
 import ModalBase from '../common/ModalBase.vue'
 import { repo } from '../../repositories'
 import { usePortalStore } from '../../stores/portalStore'
@@ -32,7 +33,7 @@ onMounted(async () => {
       docType: props.policy.docType || 'Положение',
       section: props.policy.section || '',
       title: props.policy.title || '',
-      description: '', // описание не входит в список — берём из карточки
+      description: props.policy.description || '',
       actionStatus: props.policy.actionStatus,
       approvalStatus: props.policy.approvalStatus,
       focusGroups: [...(props.policy.focusGroups || [])],
@@ -123,6 +124,17 @@ async function save() {
       <div class="field" style="grid-column: 1 / -1">
         <label for="pl-title">Название</label>
         <input id="pl-title" v-model="form.title" class="input" type="text" maxlength="250" required>
+      </div>
+
+      <div class="field">
+        <label for="pl-description">Описание</label>
+        <MarkdownEditor
+          id="pl-description"
+          v-model="form.description"
+          label="Описание положения"
+          :rows="6"
+          placeholder="О чём положение, кого касается…"
+        />
       </div>
 
       <div class="field">

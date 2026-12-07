@@ -2,6 +2,7 @@
 
 import datetime as dt
 import os
+from urllib.parse import quote
 
 from flask import jsonify, request
 from sqlalchemy import and_, or_
@@ -65,6 +66,30 @@ def _parse_counterparty_id(value):
     if db.session.get(Counterparty, counterparty_id) is None:
         return None, "Контрагент не найден в справочнике"
     return counterparty_id, None
+
+
+def _notify_registered(record: CorrespondenceRecord, author_id: int | None) -> None:
+    """Уведомить держателей полномочия о новой записи журнала.
+
+    Автор записи уведомление не получает. Ссылка ведёт в раздел
+    корреспонденции с поиском по регистрационному номеру; направление
+    письма тоже указываем — раздел по умолчанию показывает входящие,
+    и исходящее письмо иначе не нашлось бы.
+    """
+    from app.services import notification_service
+
+    body = (f"{record.correspondent} · {record.subject}" if record.subject
+            else record.correspondent)
+    link = (f"/correspondence?q={quote(str(record.reg_number), safe='')}"
+            f"&direction={record.direction}")
+    notification_service.notify_capability_holders(
+        "correspondence.registered",
+        f"Зарегистрировано письмо №{record.reg_number}",
+        body,
+        capability="correspondence.manage",
+        link=link,
+        exclude_user_id=author_id,
+    )
 
 
 @correspondence_bp.route("", methods=["GET"])
@@ -269,6 +294,13 @@ def create_record():
     db.session.commit()
     audit.log("correspondence.created", "correspondence", r.id,
               details={"direction": r.direction, "reg": r.reg_number})
+    # Уведомление не должно ломать ответ: создание записи важнее.
+    try:
+        from flask import session
+
+        _notify_registered(r, session.get("user_id"))
+    except Exception:  # noqa: BLE001 — создание записи важнее уведомления
+        db.session.rollback()
     return jsonify(_payload(r)), 201
 
 

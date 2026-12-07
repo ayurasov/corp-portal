@@ -1,18 +1,23 @@
 <script setup>
-/** Библиотека документов: поиск, категории, скачивание/просмотр, загрузка (админ).
+/** Библиотека документов: поиск, категории, скачивание/просмотр, архив,
+ * загрузка (documents.manage).
  * Сортировка и постраничная выдача — на сервере. */
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import DocumentEditModal from '../components/documents/DocumentEditModal.vue'
 import FilePreviewModal from '../components/common/FilePreviewModal.vue'
+import MarkdownEditor from '../components/common/MarkdownEditor.vue'
+import RichText from '../components/common/RichText.vue'
 import SortTh from '../components/common/SortTh.vue'
 import TablePagination from '../components/common/TablePagination.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import ModalBase from '../components/common/ModalBase.vue'
+import SkeletonTable from '../components/common/SkeletonTable.vue'
 import { useRegistryTable } from '../composables/useRegistryTable'
+import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
 import { useToastStore } from '../stores/toastStore'
@@ -26,10 +31,11 @@ const toast = useToastStore()
 // Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const category = ref('')
+const showArchive = ref(false)
 const uploadOpen = ref(false)
 const deleteTarget = ref(null)
 const editTarget = ref(null)
-const uploadForm = ref({ title: '', category: '', file: null })
+const uploadForm = ref({ category: '', description: '', files: [] })
 const uploading = ref(false)
 
 const table = useRegistryTable({
@@ -39,6 +45,7 @@ const table = useRegistryTable({
   buildParams: (state) => ({
     q: q.value || undefined,
     category: category.value || undefined,
+    archived: showArchive.value ? 1 : undefined,
     ...state,
   }),
 })
@@ -51,9 +58,16 @@ watch([q, category], () => {
   table.page = 1
   table.load()
 })
+watch(showArchive, () => {
+  table.page = 1
+  table.load()
+})
 watch(() => route.query.q, (value) => {
   if (typeof value === 'string') q.value = value
 })
+
+// Первая загрузка списка — скелетон вместо пустой таблицы
+const firstLoad = computed(() => table.loading && !table.items.length)
 
 function extClass(fileName) {
   const ext = fileName.split('.').pop().toLowerCase()
@@ -64,23 +78,92 @@ function extClass(fileName) {
   return 'badge-low'
 }
 
+// --- Загрузка файлов: перетаскивание и окно загрузки ---
+
+const dragActive = ref(false)
+let dragDepth = 0
+
+function _hasFiles(event) {
+  const types = event.dataTransfer?.types
+  return types ? Array.from(types).includes('Files') : false
+}
+
+function onDragEnter(event) {
+  if (!_hasFiles(event)) return
+  dragDepth += 1
+  dragActive.value = true
+}
+
+function onDragOver(event) {
+  if (!_hasFiles(event)) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'copy'
+}
+
+function onDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) dragActive.value = false
+}
+
+function onDrop(event) {
+  dragDepth = 0
+  dragActive.value = false
+  const files = Array.from(event.dataTransfer?.files || [])
+  if (!files.length) return
+  addFiles(files)
+  uploadOpen.value = true
+}
+
+/** Добавить файлы в окно загрузки; название по умолчанию — имя файла. */
+function addFiles(fileList) {
+  const items = Array.from(fileList || [])
+  if (!items.length) return
+  const added = items.map((file) => ({
+    id: `${file.name}-${file.size}-${file.lastModified}`,
+    file,
+    title: file.name,
+  }))
+  uploadForm.value.files = [...uploadForm.value.files, ...added]
+  if (!uploadOpen.value) uploadOpen.value = true
+}
+
+function removeFile(index) {
+  uploadForm.value.files = uploadForm.value.files.filter((_, i) => i !== index)
+}
+
+function resetUploadForm() {
+  uploadForm.value = { category: '', description: '', files: [] }
+}
+
+function closeUpload() {
+  uploadOpen.value = false
+  resetUploadForm()
+}
+
 async function submitUpload() {
-  if (!uploadForm.value.file) {
+  const files = uploadForm.value.files
+  if (!files.length) {
     toast.push('Выберите файл', 'error')
     return
   }
   uploading.value = true
   try {
     const { http } = await import('../repositories/http/apiClient')
-    const fd = new FormData()
-    fd.append('file', uploadForm.value.file)
-    fd.append('title', uploadForm.value.title)
-    fd.append('category', uploadForm.value.category)
-    await http.postForm('/documents', fd)
+    let done = 0
+    // файлы загружаются по очереди: так ошибка одного не теряет остальные
+    for (const item of files) {
+      const fd = new FormData()
+      fd.append('file', item.file)
+      fd.append('title', item.title.trim() || item.file.name)
+      fd.append('category', uploadForm.value.category)
+      fd.append('description', uploadForm.value.description)
+      await http.postForm('/documents', fd)
+      done += 1
+    }
     uploadOpen.value = false
-    uploadForm.value = { title: '', category: '', file: null }
+    resetUploadForm()
     await Promise.all([table.reload(), portal.fetchDocumentCategories()])
-    toast.push('Документ загружен')
+    toast.push(done > 1 ? `Загружено документов: ${done}` : 'Документ загружен')
   } catch (e) {
     toast.push(e.payload?.message || 'Не удалось загрузить документ', 'error')
   } finally {
@@ -98,6 +181,18 @@ async function confirmDelete() {
     toast.push('Документ удалён')
   } catch {
     toast.push('Не удалось удалить', 'error')
+  }
+}
+
+/** Архивирование документа или возврат его из архива. */
+async function toggleArchive(d) {
+  try {
+    if (d.archived) await repo.restoreDocument(d.id)
+    else await repo.archiveDocument(d.id)
+    await table.reload()
+    toast.push(d.archived ? 'Документ возвращён из архива' : 'Документ отправлен в архив')
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось изменить архив', 'error')
   }
 }
 
@@ -123,127 +218,236 @@ function openPreview(d) {
 </script>
 
 <template>
-  <div class="view-header">
-    <div>
-      <h2>Документы</h2>
-      <div class="view-subtitle">Библиотека документов портала: {{ table.total }}</div>
+  <div
+    class="documents-drop"
+    :class="{ 'documents-drop-active': dragActive }"
+    @dragenter.prevent="onDragEnter"
+    @dragover.prevent="onDragOver"
+    @dragleave.prevent="onDragLeave"
+    @drop.prevent="onDrop"
+  >
+    <div class="view-header">
+      <div>
+        <h2>Документы</h2>
+        <div class="view-subtitle">
+          {{ showArchive ? 'Архив документов' : 'Библиотека документов портала' }}: {{ table.total }}
+        </div>
+      </div>
+      <div style="display: flex; gap: 8px">
+        <a class="btn" href="/api/documents/export" download style="text-decoration: none">
+          <AppIcon name="download" :size="14" /> CSV
+        </a>
+        <button v-if="auth.can('documents.manage')" class="btn btn-primary" type="button" @click="uploadOpen = true">
+          <AppIcon name="plus" :size="14" /> Загрузить
+        </button>
+      </div>
     </div>
-    <div style="display: flex; gap: 8px">
-      <a class="btn" href="/api/documents/export" download style="text-decoration: none">
-        <AppIcon name="download" :size="14" /> CSV
-      </a>
-      <button v-if="auth.isAdmin" class="btn btn-primary" type="button" @click="uploadOpen = true">
-        <AppIcon name="plus" :size="14" /> Загрузить
-      </button>
+
+    <div class="toolbar">
+      <div class="view-toggle">
+        <button :class="{ active: !showArchive }" type="button" @click="showArchive = false">
+          <AppIcon name="folder" :size="14" /> Документы
+        </button>
+        <button :class="{ active: showArchive }" type="button" @click="showArchive = true">
+          <AppIcon name="archive" :size="14" /> Архив
+        </button>
+      </div>
+      <div style="position: relative">
+        <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
+        <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" placeholder="Поиск документов…">
+      </div>
+      <select v-model="category" class="select">
+        <option value="">Все категории</option>
+        <option v-for="c in portal.documentCategories" :key="c" :value="c">{{ c }}</option>
+      </select>
+    </div>
+
+    <div class="card" style="padding: 0; overflow-x: auto">
+      <SkeletonTable v-if="firstLoad" :rows="6" :cols="6" label="Загрузка документов…" />
+      <table v-else class="grid">
+        <thead>
+          <tr>
+            <th style="width: 70px">Тип</th>
+            <SortTh label="Название" :active="table.sortBy === 'title'" :dir="table.sortDir" @sort="table.toggleSort('title')" />
+            <SortTh label="Категория" :active="table.sortBy === 'category'" :dir="table.sortDir" @sort="table.toggleSort('category')" />
+            <SortTh label="Размер" :active="table.sortBy === 'size'" :dir="table.sortDir" @sort="table.toggleSort('size')" />
+            <SortTh label="Дата" :active="table.sortBy === 'createdAt'" :dir="table.sortDir" @sort="table.toggleSort('createdAt')" />
+            <th style="width: 110px"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="d in table.items" :key="d.id" :class="{ 'doc-archived': d.archived }">
+            <td><span class="badge" :class="extClass(d.fileName)">{{ (d.fileName.split('.').pop() || '').toUpperCase() }}</span></td>
+            <td>
+              <div style="font-weight: 600">{{ d.title }}</div>
+              <div class="muted" style="font-size: 12px">{{ d.fileName }}</div>
+              <RichText v-if="d.description" class="doc-description" :source="d.description" />
+            </td>
+            <td class="muted">{{ d.category || '—' }}</td>
+            <td class="muted">{{ fmtSize(d.size) }}</td>
+            <td class="muted">{{ fmtDate(d.createdAt) }}</td>
+            <td style="white-space: nowrap; text-align: right">
+              <button v-if="canPreview(d)" class="btn btn-sm" type="button" title="Предпросмотр" @click="openPreview(d)">
+                <AppIcon name="search" :size="13" /> Открыть
+              </button>
+              <a v-if="d.contentUrl" class="btn btn-sm" :href="d.contentUrl" :download="d.fileName" title="Скачать">
+                <AppIcon name="download" :size="13" />
+              </a>
+              <button v-if="auth.can('documents.manage')" class="btn btn-sm" type="button" title="Изменить" @click="editTarget = d">
+                <AppIcon name="edit" :size="13" />
+              </button>
+              <button
+                v-if="auth.can('documents.manage')"
+                class="btn btn-sm"
+                type="button"
+                :title="d.archived ? 'Восстановить из архива' : 'В архив'"
+                @click="toggleArchive(d)"
+              >
+                <AppIcon :name="d.archived ? 'unarchive' : 'archive'" :size="13" />
+              </button>
+              <button v-if="auth.can('documents.manage')" class="btn btn-sm btn-danger" type="button" title="Удалить" @click="deleteTarget = d">
+                <AppIcon name="trash" :size="13" />
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <EmptyState v-if="!firstLoad && table.isEmpty" icon="folder" title="Документов не найдено" hint="Попробуйте изменить запрос" />
+    </div>
+
+    <TablePagination
+      :total="table.total"
+      :page="table.page"
+      :pages="table.pages"
+      :from="table.from"
+      :to="table.to"
+      :per-page="table.perPage"
+      :loading="table.loading"
+      label="Документов"
+      @page="table.setPage"
+      @per-page="table.setPerPage"
+    />
+
+    <FilePreviewModal v-if="preview" :file="preview" @close="preview = null" />
+
+    <DocumentEditModal
+      v-if="editTarget"
+      :doc="editTarget"
+      @close="editTarget = null"
+      @saved="table.reload()"
+      @archived="table.reload()"
+    />
+
+    <ModalBase v-if="uploadOpen" title="Загрузка документа" @close="closeUpload">
+      <form @submit.prevent="submitUpload">
+        <div class="field">
+          <label for="doc-file">Файлы</label>
+          <input id="doc-file" class="input" type="file" multiple @change="addFiles($event.target.files)">
+          <span class="muted" style="font-size: 12px">
+            Можно перетащить файлы в окно — они загружаются по очереди
+          </span>
+        </div>
+
+        <div v-if="uploadForm.files.length" class="field">
+          <label>Список файлов ({{ uploadForm.files.length }})</label>
+          <div v-for="(item, index) in uploadForm.files" :key="item.id" class="upload-item">
+            <input v-model="item.title" class="input" type="text" maxlength="255" placeholder="Название документа">
+            <div class="muted" style="font-size: 12px">
+              {{ item.file.name }} · {{ fmtSize(item.file.size) }}
+            </div>
+            <button class="btn btn-sm btn-danger" type="button" title="Убрать файл" @click="removeFile(index)">
+              <AppIcon name="trash" :size="12" />
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="doc-category">Категория (папка)</label>
+          <input id="doc-category" v-model="uploadForm.category" class="input" type="text" list="doc-cats">
+          <datalist id="doc-cats">
+            <option v-for="c in portal.documentCategories" :key="c" :value="c" />
+          </datalist>
+        </div>
+
+        <div class="field">
+          <label for="doc-description">Описание</label>
+          <MarkdownEditor
+            id="doc-description"
+            v-model="uploadForm.description"
+            label="Описание документа"
+            :rows="4"
+            placeholder="Кратко о содержимом файла"
+          />
+        </div>
+
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <button class="btn" type="button" @click="closeUpload">Отмена</button>
+          <button class="btn btn-primary" type="submit" :disabled="uploading || !uploadForm.files.length">
+            {{ uploading ? 'Загрузка…' : (uploadForm.files.length > 1 ? `Загрузить (${uploadForm.files.length})` : 'Загрузить') }}
+          </button>
+        </div>
+      </form>
+    </ModalBase>
+
+    <ConfirmModal
+      v-if="deleteTarget"
+      :title="`Удалить документ?`"
+      :message="`«${deleteTarget.title}» будет удалён из библиотеки.`"
+      confirm-text="Удалить"
+      danger
+      @confirm="confirmDelete"
+      @cancel="deleteTarget = null"
+    />
+
+    <div v-if="dragActive" class="drop-hint">
+      <AppIcon name="upload" :size="18" /> Отпустите файлы — они попадут в окно загрузки
     </div>
   </div>
-
-  <div class="toolbar">
-    <div style="position: relative">
-      <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
-      <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" placeholder="Поиск документов…">
-    </div>
-    <select v-model="category" class="select">
-      <option value="">Все категории</option>
-      <option v-for="c in portal.documentCategories" :key="c" :value="c">{{ c }}</option>
-    </select>
-  </div>
-
-  <div class="card" style="padding: 0; overflow-x: auto">
-    <table class="grid">
-      <thead>
-        <tr>
-          <th style="width: 70px">Тип</th>
-          <SortTh label="Название" :active="table.sortBy === 'title'" :dir="table.sortDir" @sort="table.toggleSort('title')" />
-          <SortTh label="Категория" :active="table.sortBy === 'category'" :dir="table.sortDir" @sort="table.toggleSort('category')" />
-          <SortTh label="Размер" :active="table.sortBy === 'size'" :dir="table.sortDir" @sort="table.toggleSort('size')" />
-          <SortTh label="Дата" :active="table.sortBy === 'createdAt'" :dir="table.sortDir" @sort="table.toggleSort('createdAt')" />
-          <th style="width: 110px"></th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="d in table.items" :key="d.id">
-          <td><span class="badge" :class="extClass(d.fileName)">{{ (d.fileName.split('.').pop() || '').toUpperCase() }}</span></td>
-          <td>
-            <div style="font-weight: 600">{{ d.title }}</div>
-            <div class="muted" style="font-size: 12px">{{ d.fileName }}</div>
-          </td>
-          <td class="muted">{{ d.category || '—' }}</td>
-          <td class="muted">{{ fmtSize(d.size) }}</td>
-          <td class="muted">{{ fmtDate(d.createdAt) }}</td>
-          <td style="white-space: nowrap; text-align: right">
-            <button v-if="canPreview(d)" class="btn btn-sm" type="button" title="Предпросмотр" @click="openPreview(d)">
-              <AppIcon name="search" :size="13" /> Открыть
-            </button>
-            <a v-if="d.contentUrl" class="btn btn-sm" :href="d.contentUrl" :download="d.fileName" title="Скачать">
-              <AppIcon name="download" :size="13" />
-            </a>
-            <button v-if="auth.isAdmin" class="btn btn-sm" type="button" title="Изменить" @click="editTarget = d">
-              <AppIcon name="edit" :size="13" />
-            </button>
-            <button v-if="auth.isAdmin" class="btn btn-sm btn-danger" type="button" title="Удалить" @click="deleteTarget = d">
-              <AppIcon name="trash" :size="13" />
-            </button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    <EmptyState v-if="table.isEmpty" icon="folder" title="Документов не найдено" hint="Попробуйте изменить запрос" />
-  </div>
-
-  <TablePagination
-    :total="table.total"
-    :page="table.page"
-    :pages="table.pages"
-    :from="table.from"
-    :to="table.to"
-    :per-page="table.perPage"
-    :loading="table.loading"
-    label="Документов"
-    @page="table.setPage"
-    @per-page="table.setPerPage"
-  />
-
-  <FilePreviewModal v-if="preview" :file="preview" @close="preview = null" />
-
-  <DocumentEditModal
-    v-if="editTarget"
-    :doc="editTarget"
-    @close="editTarget = null"
-    @saved="table.reload()"
-  />
-
-  <ModalBase v-if="uploadOpen" title="Загрузка документа" @close="uploadOpen = false">
-    <form @submit.prevent="submitUpload">
-      <div class="field">
-        <label for="doc-title">Название</label>
-        <input id="doc-title" v-model="uploadForm.title" class="input" type="text" placeholder="Оставьте пустым — имя файла">
-      </div>
-      <div class="field">
-        <label for="doc-category">Категория (папка)</label>
-        <input id="doc-category" v-model="uploadForm.category" class="input" type="text" list="doc-cats">
-        <datalist id="doc-cats">
-          <option v-for="c in portal.documentCategories" :key="c" :value="c" />
-        </datalist>
-      </div>
-      <div class="field">
-        <label for="doc-file">Файл</label>
-        <input id="doc-file" class="input" type="file" @change="uploadForm.file = $event.target.files[0]">
-      </div>
-      <div style="display: flex; gap: 8px; justify-content: flex-end">
-        <button class="btn" type="button" @click="uploadOpen = false">Отмена</button>
-        <button class="btn btn-primary" type="submit" :disabled="uploading">{{ uploading ? 'Загрузка…' : 'Загрузить' }}</button>
-      </div>
-    </form>
-  </ModalBase>
-
-  <ConfirmModal
-    v-if="deleteTarget"
-    :title="`Удалить документ?`"
-    :message="`«${deleteTarget.title}» будет удалён из библиотеки.`"
-    confirm-text="Удалить"
-    danger
-    @confirm="confirmDelete"
-    @cancel="deleteTarget = null"
-  />
 </template>
+
+<style scoped>
+/* Зона приёма перетаскиваемых файлов: подсветка на время перетаскивания. */
+.documents-drop { position: relative; }
+.documents-drop-active { outline: 2px dashed var(--color-primary); outline-offset: 8px; border-radius: 10px; }
+.drop-hint {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: var(--color-surface, #fff);
+  color: var(--color-primary);
+  border: 1px dashed var(--color-primary);
+  box-shadow: var(--shadow-2, 0 10px 30px rgba(0, 0, 0, 0.18));
+  font-size: 13px;
+  pointer-events: none;
+}
+/* Архивные документы приглушены. */
+.doc-archived { opacity: 0.6; }
+/* Описание документа в списке: не больше двух строк, разметка отрисована. */
+.doc-description {
+  max-width: 320px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.doc-description :deep(p) { margin: 0; }
+/* Строка файла в окне загрузки. */
+.upload-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 6px);
+}
+</style>

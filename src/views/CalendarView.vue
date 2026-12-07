@@ -1,10 +1,11 @@
 <script setup>
-/** Корпоративный календарь: месяц-сетка, события и дни рождения. */
+/** Корпоративный календарь: месяц-сетка, события, повторы и дни рождения. */
 import { computed, onMounted, ref, watch } from 'vue'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import ModalBase from '../components/common/ModalBase.vue'
+import SkeletonLines from '../components/common/SkeletonLines.vue'
 import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { useToastStore } from '../stores/toastStore'
@@ -20,12 +21,30 @@ const birthdays = ref([])
 const addOpen = ref(false)
 const deleteTarget = ref(null)
 const editTarget = ref(null)
+const editForm = ref(emptyForm())
 const saving = ref(false)
+const loading = ref(true)
 const form = ref({})
 
 const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
 const MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь',
   'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь']
+
+/** Варианты правила повтора в формах события. */
+const RECURRENCE_OPTIONS = [
+  { value: 'none', label: 'Не повторять' },
+  { value: 'daily', label: 'Каждый день' },
+  { value: 'weekly', label: 'Каждую неделю' },
+  { value: 'monthly', label: 'Каждый месяц' },
+]
+
+/** Как правило повтора читается в карточке события. */
+const RECURRENCE_LABELS = {
+  none: 'не повторять',
+  daily: 'ежедневно',
+  weekly: 'еженедельно',
+  monthly: 'ежемесячно',
+}
 
 const monthLabel = computed(() => `${MONTHS[cursor.value.getMonth()]} ${cursor.value.getFullYear()}`)
 const monthParam = computed(() => {
@@ -34,9 +53,16 @@ const monthParam = computed(() => {
 })
 
 async function load() {
-  const data = await repo.calendarEvents(monthParam.value)
-  events.value = data.events
-  birthdays.value = data.birthdays
+  loading.value = true
+  try {
+    const data = await repo.calendarEvents(monthParam.value)
+    events.value = data.events
+    birthdays.value = data.birthdays
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось загрузить календарь', 'error')
+  } finally {
+    loading.value = false
+  }
 }
 onMounted(load)
 watch(monthParam, load)
@@ -45,16 +71,20 @@ function shift(delta) {
   cursor.value = new Date(cursor.value.getFullYear(), cursor.value.getMonth() + delta, 1)
 }
 
-const editForm = computed({
-  get: () => (editTarget.value ? {
-    title: editTarget.value.title || '',
-    description: editTarget.value.description || '',
-    startsOn: editTarget.value.startsOn || '',
-    endsOn: editTarget.value.endsOn || '',
-    kind: editTarget.value.kind || 'event',
-  } : { title: '', description: '', startsOn: '', endsOn: '', kind: 'event' }),
-  set: (value) => { if (editTarget.value) Object.assign(editTarget.value, value) },
-})
+/** Пустая форма события — общая для создания и правки. */
+function emptyForm() {
+  return {
+    title: '', description: '', startsOn: '', endsOn: '', kind: 'event',
+    recurrence: 'none', recurrenceUntil: '',
+  }
+}
+
+/** Дата ISO в русском виде: 31.12.2026 */
+function formatDateRu(iso) {
+  if (!iso) return ''
+  const [year, month, day] = String(iso).split('-')
+  return `${day}.${month}.${year}`
+}
 
 const days = computed(() => {
   const first = new Date(cursor.value.getFullYear(), cursor.value.getMonth(), 1)
@@ -78,14 +108,34 @@ const days = computed(() => {
 })
 
 function openAdd(iso) {
-  form.value = { title: '', description: '', startsOn: iso, endsOn: '', kind: 'event' }
+  form.value = { ...emptyForm(), startsOn: iso }
   addOpen.value = true
+}
+
+/**
+ * Открыть карточку события. Для повтора в форме показываются даты серии,
+ * а не конкретного вхождения, — правка относится ко всей серии.
+ */
+function openEvent(event) {
+  editTarget.value = event
+  editForm.value = {
+    title: event.title || '',
+    description: event.description || '',
+    startsOn: event.seriesStartsOn || event.startsOn || '',
+    endsOn: event.seriesEndsOn || event.endsOn || '',
+    kind: event.kind || 'event',
+    recurrence: event.recurrence || 'none',
+    recurrenceUntil: event.recurrenceUntil || '',
+  }
 }
 
 async function save() {
   saving.value = true
   try {
-    await repo.createCalendarEvent(form.value)
+    await repo.createCalendarEvent({
+      ...form.value,
+      recurrenceUntil: form.value.recurrenceUntil || null,
+    })
     addOpen.value = false
     await load()
     toast.push('Событие добавлено')
@@ -118,7 +168,15 @@ function askDeleteEvent() {
 async function saveEdit() {
   saving.value = true
   try {
-    await repo.updateCalendarEvent(editTarget.value.id, editForm.value)
+    await repo.updateCalendarEvent(editTarget.value.id, {
+      title: editForm.value.title,
+      description: editForm.value.description,
+      startsOn: editForm.value.startsOn,
+      endsOn: editForm.value.endsOn || null,
+      kind: editForm.value.kind,
+      recurrence: editForm.value.recurrence,
+      recurrenceUntil: editForm.value.recurrenceUntil || null,
+    })
     editTarget.value = null
     await load()
     toast.push('Событие обновлено')
@@ -133,6 +191,24 @@ const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users', vacat
 
 /** Событие из внешнего источника (vacation-planner) — правке не подлежит. */
 const isExternal = computed(() => Boolean(editTarget.value?.external))
+
+/** Подпись в карточке: как повторяется событие и к чему относится правка. */
+const seriesNotice = computed(() => {
+  const event = editTarget.value
+  if (!event || !event.recurrence || event.recurrence === 'none') return ''
+  const label = RECURRENCE_LABELS[event.recurrence] || event.recurrence
+  const base = event.recurrenceUntil
+    ? `Повторяется ${label} до ${formatDateRu(event.recurrenceUntil)}`
+    : `Повторяется ${label} без ограничения`
+  const occurrence = event.isOccurrence
+    ? ` Вхождение от ${formatDateRu(event.occurrenceDate)}.`
+    : ''
+  return `${base}.${occurrence} Правка и удаление относятся ко всей серии.`
+})
+
+/** Удаляется серия — об этом говорит подтверждение. */
+const deleteIsSeries = computed(() => Boolean(deleteTarget.value?.recurrence)
+  && deleteTarget.value.recurrence !== 'none')
 </script>
 
 <template>
@@ -149,7 +225,8 @@ const isExternal = computed(() => Boolean(editTarget.value?.external))
   </div>
 
   <div class="card" style="padding: 10px; overflow-x: auto">
-    <div class="cal-grid">
+    <SkeletonLines v-if="loading" :lines="8" label="Загрузка календаря…" />
+    <div v-else class="cal-grid">
       <div v-for="w in WEEKDAYS" :key="w" class="cal-weekday">{{ w }}</div>
       <div
         v-for="cell in days"
@@ -161,7 +238,14 @@ const isExternal = computed(() => Boolean(editTarget.value?.external))
       >
         <div class="cal-daynum">{{ cell.date.getDate() }}</div>
         <div class="cal-items">
-          <div v-for="e in cell.events" :key="e.id" class="cal-event" :class="`kind-${e.kind}`" :title="e.title" @click.stop="auth.can('news.manage') && (editTarget = e)">
+          <div
+            v-for="e in cell.events"
+            :key="`${e.id}-${e.occurrenceDate || e.startsOn}`"
+            class="cal-event"
+            :class="`kind-${e.kind}`"
+            :title="e.title"
+            @click.stop="auth.can('news.manage') && openEvent(e)"
+          >
             <AppIcon :name="KIND_ICONS[e.kind] || 'calendar'" :size="10" />
             <span class="cal-event-title">{{ e.title }}</span>
           </div>
@@ -179,7 +263,7 @@ const isExternal = computed(() => Boolean(editTarget.value?.external))
     </div>
   </div>
   <div class="muted" style="font-size: 12px; margin-top: 8px">
-    Событий за месяц: {{ events.length }} · Дней рождения: {{ birthdays.length }}
+    Событий и повторов: {{ events.length }} · Дней рождения: {{ birthdays.length }}
     <template v-if="auth.can('news.manage')"> · клик по дню — добавить событие, клик по событию — изменить</template>
     <template v-else> · клик по дню рождения — карточка сотрудника</template>
   </div>
@@ -189,6 +273,10 @@ const isExternal = computed(() => Boolean(editTarget.value?.external))
       <div v-if="isExternal" class="notice notice-info" style="margin-bottom: 12px">
         <AppIcon name="info" :size="13" />
         Событие получено из внешнего источника (модуль «Отпуск») — правка недоступна.
+      </div>
+      <div v-else-if="seriesNotice" class="notice notice-info" style="margin-bottom: 12px">
+        <AppIcon name="info" :size="13" />
+        {{ seriesNotice }}
       </div>
       <div class="field">
         <label for="ed-title">Название</label>
@@ -202,6 +290,18 @@ const isExternal = computed(() => Boolean(editTarget.value?.external))
         <div class="field">
           <label for="ed-end">Окончание</label>
           <input id="ed-end" v-model="editForm.endsOn" class="input" type="date" :disabled="isExternal">
+        </div>
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px">
+        <div class="field">
+          <label for="ed-rec">Повторять</label>
+          <select id="ed-rec" v-model="editForm.recurrence" class="select" :disabled="isExternal">
+            <option v-for="opt in RECURRENCE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+        </div>
+        <div v-if="editForm.recurrence !== 'none'" class="field">
+          <label for="ed-until">Повторять до</label>
+          <input id="ed-until" v-model="editForm.recurrenceUntil" class="input" type="date" :disabled="isExternal">
         </div>
       </div>
       <div class="field">
@@ -244,6 +344,18 @@ const isExternal = computed(() => Boolean(editTarget.value?.external))
           <input id="ev-end" v-model="form.endsOn" class="input" type="date">
         </div>
       </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px">
+        <div class="field">
+          <label for="ev-rec">Повторять</label>
+          <select id="ev-rec" v-model="form.recurrence" class="select">
+            <option v-for="opt in RECURRENCE_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+        </div>
+        <div v-if="form.recurrence !== 'none'" class="field">
+          <label for="ev-until">Повторять до</label>
+          <input id="ev-until" v-model="form.recurrenceUntil" class="input" type="date">
+        </div>
+      </div>
       <div class="field">
         <label for="ev-kind">Тип</label>
         <select id="ev-kind" v-model="form.kind" class="select">
@@ -265,8 +377,10 @@ const isExternal = computed(() => Boolean(editTarget.value?.external))
 
   <ConfirmModal
     v-if="deleteTarget"
-    title="Удалить событие?"
-    :message="`«${deleteTarget.title}» будет удалено из календаря.`"
+    :title="deleteIsSeries ? 'Удалить событие и все повторы?' : 'Удалить событие?'"
+    :message="deleteIsSeries
+      ? `«${deleteTarget.title}» — серия повторов будет удалена из календаря целиком.`
+      : `«${deleteTarget.title}» будет удалено из календаря.`"
     confirm-text="Удалить"
     danger
     @confirm="confirmDelete"

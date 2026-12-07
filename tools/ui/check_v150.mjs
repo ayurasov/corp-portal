@@ -76,8 +76,11 @@ if (/Название/.test(cpHeaders) && /Телефон/.test(cpHeaders) && /�
 }
 ;(await page.locator('.pagination').count()) > 0 ? ok('контрагенты: есть пагинация') : fail('контрагенты: нет пагинации')
 
-// Поиск по названию сужает выдачу (первая ячейка строки — название контрагента)
-const firstName = (await page.locator('table.grid tbody tr td').nth(0).innerText()).trim()
+// Поиск по названию сужает выдачу. С v1.6.0 первая ячейка строки — чекбокс
+// выбора, поэтому название берём из следующей ячейки.
+const hasPickColumn = (await page.locator('table.grid tbody tr td.pick-cell').count()) > 0
+const nameCell = page.locator('table.grid tbody tr td').nth(hasPickColumn ? 1 : 0)
+const firstName = (await nameCell.innerText()).trim()
 if (firstName) {
   const searchInput = page.locator('input[type="search"], input[placeholder*="оиск"]').first()
   if (await searchInput.count()) {

@@ -1,7 +1,8 @@
 <script setup>
 /** Реестр контроля СМИ: упоминания компании в публикациях.
- * Фильтры по датам публикации, сортировка и постраничная выдача — на сервере. */
-import { ref, watch } from 'vue'
+ * Фильтры по датам публикации, сортировка и постраничная выдача — на сервере.
+ * Релиз 1.6.0: выделение записей, выгрузка в CSV/XLSX и массовые операции. */
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
@@ -10,10 +11,13 @@ import TablePagination from '../components/common/TablePagination.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import RegistryCardModal from '../components/common/RegistryCardModal.vue'
+import RegistryBulkBar from '../components/common/RegistryBulkBar.vue'
+import SkeletonTable from '../components/common/SkeletonTable.vue'
 import { useAuthStore } from '../stores/authStore'
 import { useToastStore } from '../stores/toastStore'
 import { repo } from '../repositories'
 import { useRegistryTable } from '../composables/useRegistryTable'
+import { useRegistrySelection } from '../composables/useRegistrySelection'
 import { formatDate } from '../utils/formatters'
 
 const auth = useAuthStore()
@@ -27,6 +31,12 @@ const cardItem = ref(null)
 const cardMode = ref('view')
 const cardOpen = ref(false)
 const deleteTarget = ref(null)
+// массовые операции: подтверждение удаления и признак занятости
+const bulkDeleteOpen = ref(false)
+const bulkBusy = ref(false)
+
+/** Право на запись в реестры — от него зависят чекбоксы и панель операций. */
+const canManage = computed(() => auth.can('registries.manage'))
 
 /** Поля карточки публикации. */
 const FIELDS = [
@@ -38,9 +48,16 @@ const FIELDS = [
   { key: 'createdAt', label: 'Добавлено в реестр', type: 'date', viewOnly: true },
 ]
 
+// выделение записей текущей страницы
+const selection = useRegistrySelection()
+
 // сортировка и постраничная выдача — на сервере; по умолчанию — свежие публикации
 const table = useRegistryTable({
-  fetcher: (params) => repo.media(params),
+  fetcher: async (params) => {
+    const data = await repo.media(params)
+    selection.setPage((data?.items || []).map((item) => item.id))
+    return data
+  },
   sortKey: 'publishedAt',
   sortDir: 'desc',
   buildParams: (state) => ({
@@ -51,10 +68,38 @@ const table = useRegistryTable({
   }),
 })
 
+/** Первая загрузка раздела: вместо таблицы — скелетон. */
+const firstLoad = computed(() => table.loading && !table.items.length)
+
+/** Фильтры выгрузки — те же, что и в таблице. */
+const exportParams = computed(() => ({
+  q: q.value || undefined,
+  from: from.value || undefined,
+  to: to.value || undefined,
+}))
+/** Выгрузка всего отфильтрованного списка. */
+const exportCsvUrl = computed(() => repo.registryExportUrl('media', {
+  ...exportParams.value, format: 'csv',
+}))
+const exportXlsxUrl = computed(() => repo.registryExportUrl('media', {
+  ...exportParams.value, format: 'xlsx',
+}))
+/** Выгрузка только выбранных записей. */
+const bulkCsvUrl = computed(() => repo.registryExportUrl('media', {
+  ...exportParams.value, format: 'csv', ids: selection.selectedIds.join(','),
+}))
+const bulkXlsxUrl = computed(() => repo.registryExportUrl('media', {
+  ...exportParams.value, format: 'xlsx', ids: selection.selectedIds.join(','),
+}))
+
 watch([q, from, to], () => {
+  selection.reset()
   table.page = 1
   table.load()
 })
+
+// смена страницы сбрасывает выделение: выбранное относится к прежней странице
+watch(() => table.page, () => selection.reset())
 
 function openCard(item, mode = 'view') {
   cardItem.value = item
@@ -84,6 +129,28 @@ async function confirmDelete() {
     toast.push(e.payload?.message || 'Не удалось удалить', 'error')
   }
 }
+
+/** Массовое удаление: подтверждение с количеством записей. */
+function askBulkDelete() {
+  bulkDeleteOpen.value = true
+}
+
+async function confirmBulkDelete() {
+  bulkDeleteOpen.value = false
+  bulkBusy.value = true
+  try {
+    const result = await repo.bulkRegistry('media', {
+      ids: selection.selectedIds, action: 'delete',
+    })
+    toast.push(`Удалено записей: ${result?.deleted ?? 0}`)
+    selection.reset()
+    await table.reload()
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось удалить записи', 'error')
+  } finally {
+    bulkBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -93,7 +160,7 @@ async function confirmDelete() {
       <div class="view-subtitle">Упоминания компании в публикациях: источник, дата и ссылка</div>
     </div>
     <button
-      v-if="auth.can('registries.manage')"
+      v-if="canManage"
       class="btn btn-primary"
       type="button"
       @click="openCard(null, 'create')"
@@ -125,14 +192,54 @@ async function confirmDelete() {
       <span>По</span>
       <input v-model="to" class="input" type="date" aria-label="Публикации по дату">
     </label>
-    <span v-if="table.loading" class="muted" style="font-size: 12.5px">Загрузка…</span>
+    <a
+      class="btn"
+      :href="exportCsvUrl"
+      target="_blank"
+      rel="noopener"
+      title="Выгрузить отфильтрованный список в CSV"
+    >
+      <AppIcon name="download" :size="14" /> CSV
+    </a>
+    <a
+      class="btn"
+      :href="exportXlsxUrl"
+      target="_blank"
+      rel="noopener"
+      title="Выгрузить отфильтрованный список в XLSX"
+    >
+      <AppIcon name="download" :size="14" /> XLSX
+    </a>
+    <span v-if="table.loading && !firstLoad" class="muted" style="font-size: 12.5px">Загрузка…</span>
     <span class="muted" style="font-size: 12.5px">записей: {{ table.total }}</span>
   </div>
 
-  <div class="card" style="padding: 0; overflow-x: auto">
+  <RegistryBulkBar
+    v-if="canManage && selection.count"
+    :count="selection.count"
+    :csv-url="bulkCsvUrl"
+    :xlsx-url="bulkXlsxUrl"
+    :busy="bulkBusy"
+    @delete="askBulkDelete"
+    @clear="selection.reset"
+  />
+
+  <div v-if="firstLoad" class="card" style="padding: 0">
+    <SkeletonTable :rows="6" :cols="5" label="Загрузка реестра контроля СМИ" />
+  </div>
+  <div v-else class="card" style="padding: 0; overflow-x: auto">
     <table class="grid">
       <thead>
         <tr>
+          <th v-if="canManage" class="pick-cell">
+            <input
+              type="checkbox"
+              :checked="selection.allSelected"
+              :indeterminate.prop="selection.someSelected"
+              aria-label="Выбрать все записи на странице"
+              @change="selection.toggleAll"
+            >
+          </th>
           <SortTh
             label="Дата"
             :active="table.sortBy === 'publishedAt'"
@@ -147,11 +254,20 @@ async function confirmDelete() {
             @sort="table.toggleSort('title')"
           />
           <th>Комментарий</th>
-          <th v-if="auth.can('registries.manage')" style="width: 88px"></th>
+          <th v-if="canManage" style="width: 88px"></th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="m in table.items" :key="m.id" class="row-click" @click="openCard(m)">
+          <td v-if="canManage" class="pick-cell" @click.stop>
+            <input
+              type="checkbox"
+              :checked="selection.isSelected(m.id)"
+              :aria-label="`Выбрать публикацию «${m.title || m.url}»`"
+              @change="selection.toggle(m.id)"
+              @click.stop
+            >
+          </td>
           <td style="white-space: nowrap">{{ formatDate(m.publishedAt) }}</td>
           <td>{{ m.source || '—' }}</td>
           <td>
@@ -168,7 +284,7 @@ async function confirmDelete() {
             <span v-else>{{ m.title || '—' }}</span>
           </td>
           <td class="muted">{{ m.comment || '—' }}</td>
-          <td v-if="auth.can('registries.manage')" style="white-space: nowrap; text-align: right">
+          <td v-if="canManage" style="white-space: nowrap; text-align: right">
             <button class="btn btn-sm" type="button" title="Изменить" @click.stop="openCard(m, 'edit')">
               <AppIcon name="edit" :size="13" />
             </button>
@@ -183,6 +299,7 @@ async function confirmDelete() {
   </div>
 
   <TablePagination
+    v-if="!firstLoad"
     :total="table.total"
     :page="table.page"
     :pages="table.pages"
@@ -201,7 +318,7 @@ async function confirmDelete() {
     :fields="FIELDS"
     :values="cardItem"
     :initial-mode="cardMode"
-    :can-manage="auth.can('registries.manage')"
+    :can-manage="canManage"
     :title="cardMode === 'create' ? 'Новая публикация' : (cardItem ? cardItem.title : '')"
     create-message="Публикация добавлена"
     update-message="Публикация обновлена"
@@ -218,6 +335,16 @@ async function confirmDelete() {
     danger
     @confirm="confirmDelete"
     @cancel="deleteTarget = null"
+  />
+
+  <ConfirmModal
+    v-if="bulkDeleteOpen"
+    title="Удалить выбранные записи?"
+    :message="`Будет удалено публикаций: ${selection.count}. Действие необратимо.`"
+    confirm-text="Удалить"
+    danger
+    @confirm="confirmBulkDelete"
+    @cancel="bulkDeleteOpen = false"
   />
 </template>
 
@@ -241,5 +368,10 @@ async function confirmDelete() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Колонка с чекбоксами выделения */
+.pick-cell {
+  width: 36px;
+  text-align: center;
 }
 </style>

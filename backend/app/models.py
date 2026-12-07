@@ -93,6 +93,9 @@ class Notification(db.Model):
     body = db.Column(db.Text, default="")
     read = db.Column(db.Boolean, nullable=False, default=False, index=True)
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    # куда перейти по клику: раздел портала («/correspondence?q=…»).
+    # Пусто — уведомление без перехода, только отметка прочтения.
+    link = db.Column(db.String(255))
 
 
 class NotificationSettings(db.Model):
@@ -116,6 +119,10 @@ class CalendarEvent(db.Model):
     starts_on = db.Column(db.Date, nullable=False, index=True)
     ends_on = db.Column(db.Date)
     kind = db.Column(db.String(24), nullable=False, default="event")  # event | holiday | meeting | vacation
+    # Повторяемость: none | daily | weekly | monthly. Событие хранит только
+    # первую дату (starts_on) и правило — повторы разворачиваются при выдаче.
+    recurrence = db.Column(db.String(16), nullable=False, default="none")
+    recurrence_until = db.Column(db.Date)  # до какой даты повторять, включительно
     external_id = db.Column(db.String(64), index=True)  # идемпотентность внешних источников (vacation-planner)
     created_by = db.Column(db.String(80))
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
@@ -280,8 +287,27 @@ class Announcement(db.Model):
     title = db.Column(db.String(200), nullable=False)
     body = db.Column(db.Text, nullable=False, default="")
     is_important = db.Column(db.Boolean, nullable=False, default=False)
+    # Закреплённое извещение показывается первым независимо от даты публикации.
+    is_pinned = db.Column(db.Boolean, nullable=False, default=False, index=True)
     author_name = db.Column(db.String(160), nullable=False, default="Администрация")
     published_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+
+class AnnouncementRead(db.Model):
+    """Отметка прочтения извещения пользователем (per-user состояние)."""
+
+    __tablename__ = "announcement_reads"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, nullable=False, index=True)
+    announcement_id = db.Column(db.Integer, db.ForeignKey("announcements.id"),
+                                nullable=False, index=True)
+    read_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "announcement_id",
+                            name="uq_announcement_read_user"),
+    )
 
 
 class PolicyDocument(db.Model):
@@ -377,6 +403,9 @@ class DocumentFile(db.Model):
     blob_id = db.Column(db.Integer, db.ForeignKey("document_blobs.id"), nullable=False)
     uploaded_by = db.Column(db.String(160))
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    description = db.Column(db.Text, default="")   # краткое описание файла
+    # Не пусто — документ в архиве: скрыт из основного списка, но не удалён.
+    archived_at = db.Column(db.DateTime, index=True)
 
     blob = db.relationship("DocumentBlob", back_populates="files")
     policy = db.relationship("PolicyDocument", backref="files")

@@ -5,6 +5,7 @@
 транзакцию — владельцем является роут.
 """
 
+import datetime as dt
 import hashlib
 
 from sqlalchemy import false, true
@@ -14,6 +15,8 @@ from app.models import DocumentBlob, DocumentBlobChunk, DocumentFile
 
 CHUNK_SIZE = 1024 * 1024
 MAX_BYTES = 100 * 1024 * 1024
+# Описание документа — короткая аннотация файла, длиннее не имеет смысла.
+MAX_DESCRIPTION = 2000
 
 # расширение → (mime, inline-превью в браузере)
 ALLOWED_TYPES = {
@@ -60,7 +63,8 @@ def get_or_create_blob(content: bytes) -> DocumentBlob:
 
 
 def save_document(*, title: str, file_name: str, content: bytes, category: str = "",
-                  policy_id=None, uploaded_by: str = None) -> DocumentFile:
+                  policy_id=None, uploaded_by: str = None,
+                  description: str = "") -> DocumentFile:
     if not content:
         raise DocumentStorageError("Файл пуст")
     if len(content) > MAX_BYTES:
@@ -79,6 +83,7 @@ def save_document(*, title: str, file_name: str, content: bytes, category: str =
         policy_id=policy_id,
         blob_id=blob.id,
         uploaded_by=uploaded_by,
+        description=(description or "")[:MAX_DESCRIPTION],
     )
     db.session.add(doc)
     db.session.flush()
@@ -109,6 +114,30 @@ def iter_chunks(blob_id: int, start: int = 0, end: int | None = None):
 def is_inline(doc: DocumentFile) -> bool:
     entry = ALLOWED_TYPES.get(_ext(doc.file_name))
     return bool(entry and entry[1])
+
+
+def archived_filter(archived_only: bool):
+    """Условие отбора по архиву.
+
+    По умолчанию показываются действующие документы; с признаком архива —
+    только архивные. Фильтры и поиск работают в обоих режимах.
+    """
+    if archived_only:
+        return DocumentFile.archived_at.isnot(None)
+    return DocumentFile.archived_at.is_(None)
+
+
+def archive_document(doc: DocumentFile) -> DocumentFile:
+    """Убрать документ в архив: он скрыт из списка, но не удалён."""
+    if doc.archived_at is None:
+        doc.archived_at = dt.datetime.utcnow()
+    return doc
+
+
+def restore_document(doc: DocumentFile) -> DocumentFile:
+    """Вернуть документ из архива в общий список."""
+    doc.archived_at = None
+    return doc
 
 
 def user_focus_department(user) -> str | None:

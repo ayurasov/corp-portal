@@ -17,6 +17,8 @@ def _payload(n: Notification) -> dict:
         "body": n.body,
         "read": n.read,
         "createdAt": n.created_at.isoformat(),
+        # Куда ведёт уведомление (пусто — только отметка прочтения).
+        "link": n.link,
     }
 
 
@@ -59,17 +61,31 @@ def mark_all_read():
 @notifications_bp.route("/settings", methods=["GET"])
 @login_required
 def get_settings():
-    catalogue = [
-        {"type": k, "label": v["label"], "default": v["default"]}
-        for k, v in notification_service.CATALOGUE.items()
-    ]
-    return jsonify(catalogue=catalogue,
-                   settings=notification_service.get_settings(current_user_id()))
+    """Настройки уведомлений пользователя.
+
+    Ответ: {types: {тип: bool}, quietHours: {enabled, from, to},
+    reminderDays: число}. Для прежних клиентов рядом лежат catalogue
+    (описания типов) и settings (прежняя плоская карта флагов).
+    """
+    uid = current_user_id()
+    settings = notification_service.get_settings(uid)
+    return jsonify(types=settings["types"],
+                   quietHours=settings["quietHours"],
+                   reminderDays=settings["reminderDays"],
+                   catalogue=notification_service.catalogue_for(uid),
+                   settings=settings["types"])
 
 
 @notifications_bp.route("/settings", methods=["PUT"])
 @login_required
 def update_settings():
+    """Сохранить настройки: {types, quietHours, reminderDays} (можно частично)."""
     data = request.get_json(silent=True) or {}
-    settings = notification_service.save_settings(current_user_id(), data)
-    return jsonify(settings=settings)
+    try:
+        settings = notification_service.save_settings(current_user_id(), data)
+    except ValueError as exc:
+        return jsonify(error="invalid_request", message=str(exc)), 400
+    return jsonify(settings=settings,
+                   types=settings["types"],
+                   quietHours=settings["quietHours"],
+                   reminderDays=settings["reminderDays"])

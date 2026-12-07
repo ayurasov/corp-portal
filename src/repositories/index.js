@@ -450,6 +450,39 @@ const mockRepo = {
   createAnnouncement() {
     return Promise.reject(new Error('В mock-режиме редактирование недоступно'))
   },
+  // --- v1.6.0: в mock-режиме операции без эффекта, но с корректным ответом ---
+  /** Архив документа — в mock-режиме без изменений. */
+  async archiveDocument() {
+    await delay()
+    return { ok: true }
+  },
+  /** Возврат из архива — в mock-режиме без изменений. */
+  async restoreDocument() {
+    await delay()
+    return { ok: true }
+  },
+  /** Отметка прочтения извещения — в mock-режиме без изменений. */
+  async markAnnouncementRead() {
+    await delay()
+    return { ok: true }
+  },
+  /** Отметка «прочитать все» — в mock-режиме без изменений. */
+  async markAllAnnouncementsRead() {
+    await delay()
+    return { ok: true }
+  },
+  /** Счётчик непрочитанных извещений — в mock-режиме ноль. */
+  async announcementsUnreadCount() {
+    await delay()
+    return { count: 0 }
+  },
+  /** Массовая операция реестра — в mock-режиме ничего не меняет. */
+  async bulkRegistry() {
+    await delay()
+    return { updated: 0, deleted: 0 }
+  },
+  /** Ссылка на выгрузку реестра (в mock-режиме ведёт на тот же адрес API). */
+  registryExportUrl: (name, params) => buildCsvUrl(`/${name}/export`, params),
   /** «Выдать доступ» без пароля (доменная учётная запись) — в mock-режиме без эффекта. */
   async grantUserAccess() {
     await delay()
@@ -475,7 +508,7 @@ const mockRepo = {
     await delay()
     return {
       status: 'ok',
-      version: '1.5.0',
+      version: '1.6.0',
       checks: [
         { name: 'database', ok: true, detail: 'База данных отвечает' },
         { name: 'database_response_time', ok: true, detail: '0 мс (порог 1000 мс)' },
@@ -556,6 +589,21 @@ const httpRepo = {
   documentCategories: () => http.get('/documents/categories'),
   updateDocument: (id, payload) => http.patch(`/documents/${id}`, payload),
   deleteDocument: (id) => http.delete(`/documents/${id}`),
+  // --- v1.6.0: архив документов, прочтение извещений, массовые операции реестров ---
+  /** Документ уходит в архив: скрывается из списка, но не удаляется. */
+  archiveDocument: (id) => http.post(`/documents/${id}/archive`),
+  /** Возврат документа из архива в основной список. */
+  restoreDocument: (id) => http.post(`/documents/${id}/restore`),
+  /** Отметка «прочитано» у извещения — для текущего пользователя. */
+  markAnnouncementRead: (id) => http.post(`/announcements/${id}/read`),
+  /** Отметить прочитанными все извещения сразу. */
+  markAllAnnouncementsRead: () => http.post('/announcements/read-all'),
+  /** Счётчик непрочитанных извещений: {count}. */
+  announcementsUnreadCount: () => http.get('/announcements/unread-count'),
+  /** Массовая операция реестра: {ids, action: 'delete' | 'status', value}. */
+  bulkRegistry: (name, payload) => http.post(`/${name}/bulk`, payload),
+  /** Ссылка на выгрузку реестра: format=csv|xlsx, ids и те же фильтры, что в таблице. */
+  registryExportUrl: (name, params) => buildCsvUrl(`/${name}/export`, params),
   correspondenceRecord: (id) => http.get(`/correspondence/${id}`),
   updateCorrespondence: (id, payload) => http.patch(`/correspondence/${id}`, payload),
   updateCalendarEvent: (id, payload) => http.patch(`/calendar/${id}`, payload),
