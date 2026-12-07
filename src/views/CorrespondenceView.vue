@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import FilePreviewModal from '../components/common/FilePreviewModal.vue'
 import SortTh from '../components/common/SortTh.vue'
 import { useTableSort } from '../utils/tableSort'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
@@ -58,10 +59,6 @@ const fileExt = (name) => (name || '').split('.').pop().toLowerCase()
 function canPreviewFile(a) {
   return a.mimeType === 'application/pdf' || PREVIEW_IMAGE.includes(a.mimeType)
     || OFFICE_EXT.includes(fileExt(a.fileName))
-}
-
-function attachmentPreviewUrl(a) {
-  return a.mimeType === 'application/pdf' ? a.contentUrl : `/api/documents/${a.id}/preview`
 }
 
 async function uploadAttachment(event) {
@@ -313,14 +310,7 @@ function fmtDate(iso) {
     </div>
   </ModalBase>
 
-  <ModalBase v-if="attachmentPreview" :title="attachmentPreview.fileName" wide @close="attachmentPreview = null">
-    <iframe v-if="attachmentPreview.mimeType !== 'image/png' && attachmentPreview.mimeType !== 'image/jpeg' && attachmentPreview.mimeType !== 'image/gif' && attachmentPreview.mimeType !== 'image/webp'"
-            :src="attachmentPreviewUrl(attachmentPreview)"
-            style="width: 100%; height: 70vh; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #525659" />
-    <div v-else style="text-align: center; background: var(--color-bg); border-radius: var(--radius-sm); padding: 12px">
-      <img :src="attachmentPreview.contentUrl" :alt="attachmentPreview.fileName" style="max-width: 100%; max-height: 70vh">
-    </div>
-  </ModalBase>
+  <FilePreviewModal v-if="attachmentPreview" :file="attachmentPreview" @close="attachmentPreview = null" />
 
   <ModalBase v-if="regOpen" title="Регистрация письма" wide @close="regOpen = false">
     <form @submit.prevent="save">

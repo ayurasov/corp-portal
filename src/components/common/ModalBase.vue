@@ -4,8 +4,9 @@
  * Паттерн todo-planner (TaskDetailPanel): закрытие по фону — v-backdrop-close,
  * по Esc — слушатель на window, живёт пока смонтирована модалка (UI-ревью:
  * раньше Esc не работал ни в одном окне — «зависающие» модалки).
+ * Разворот на весь экран: кнопка в шапке + класс .fullscreen (UI-ревью п.1).
  */
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import AppIcon from './AppIcon.vue'
 
@@ -15,10 +16,21 @@ defineProps({
 })
 const emit = defineEmits(['close'])
 
+const fullscreen = ref(false)
+
 function onKeydown(event) {
   if (event.key === 'Escape') {
     event.stopPropagation()
     emit('close')
+  }
+  // F — разворот/возврат, но не когда пользователь печатает в поле
+  if ((event.key === 'f' || event.key === 'F' || event.key === 'а' || event.key === 'А')
+      && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    const tag = (event.target && event.target.tagName) || ''
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+        || (event.target && event.target.isContentEditable)) return
+    event.preventDefault()
+    fullscreen.value = !fullscreen.value
   }
 }
 
@@ -29,12 +41,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <Teleport to="body">
     <div v-backdrop-close="() => emit('close')" class="panel-overlay">
-      <div class="card detail-modal" :class="{ wide }" role="dialog" :aria-label="title">
+      <div class="card detail-modal" :class="{ wide, fullscreen }" role="dialog" :aria-label="title">
         <div class="panel-header">
           <h3>{{ title }}</h3>
-          <button class="btn btn-ghost btn-icon close-btn" type="button" aria-label="Закрыть" @click="emit('close')">
-            <AppIcon name="close" :size="17" />
-          </button>
+          <div class="panel-header-actions">
+            <button
+              class="btn btn-ghost btn-icon close-btn"
+              type="button"
+              :aria-label="fullscreen ? 'Вернуть обычный размер' : 'Развернуть на весь экран'"
+              :title="fullscreen ? 'Вернуть обычный размер (F)' : 'Развернуть на весь экран (F)'"
+              @click="fullscreen = !fullscreen"
+            >
+              <AppIcon :name="fullscreen ? 'minimize' : 'maximize'" :size="16" />
+            </button>
+            <button class="btn btn-ghost btn-icon close-btn" type="button" aria-label="Закрыть" @click="emit('close')">
+              <AppIcon name="close" :size="17" />
+            </button>
+          </div>
         </div>
         <div class="panel-body scroll-thin">
           <slot />
@@ -46,3 +69,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.panel-header-actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+/* Разворот на весь экран — модалка занимает вьюпорт без прокрутки фона */
+.detail-modal.fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.detail-modal.fullscreen .panel-body {
+  flex: 1;
+  min-height: 0;
+}
+</style>

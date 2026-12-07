@@ -1,8 +1,9 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from './common/AppIcon.vue'
+import WhatsNewModal from './common/WhatsNewModal.vue'
 import { useAuthStore } from '../stores/authStore'
 import { useAppDataStore } from '../stores/appData'
 import { useUiStore } from '../stores/uiStore'
@@ -18,6 +19,9 @@ const hasNewRelease = computed(() => {
   return Boolean(latest) && localStorage.getItem('cp.seenRelease') !== latest
 })
 const route = useRoute()
+
+// «Что нового» — не раздел, а действие внизу меню: модальное окно
+const whatsNewOpen = ref(false)
 
 const sections = [
   {
@@ -35,7 +39,6 @@ const sections = [
       { name: 'products', label: 'Продукты', icon: 'layers' },
       { name: 'analytics', label: 'Аналитика', icon: 'grid' },
       { name: 'guide', label: 'Руководство', icon: 'clipboard' },
-      { name: 'whats-new', label: 'Что нового', icon: 'history', badge: 'new' },
     ],
   },
 ]
@@ -86,10 +89,24 @@ const adminItems = [
       </template>
     </nav>
 
+    <button
+      class="btn btn-ghost collapse-btn whats-new-btn"
+      type="button"
+      title="Что нового"
+      @click="whatsNewOpen = true"
+    >
+      <AppIcon name="history" :size="16" />
+      <span v-if="!ui.sidebarCollapsed" class="nav-label">Что нового</span>
+      <span v-if="!ui.sidebarCollapsed && hasNewRelease" class="tag nav-badge">новое</span>
+      <span v-else-if="hasNewRelease" class="whats-new-dot" />
+    </button>
+
     <button class="btn btn-ghost collapse-btn" type="button" :aria-label="ui.sidebarCollapsed ? 'Развернуть меню' : 'Свернуть меню'" @click="ui.toggleSidebar()">
       <AppIcon :name="ui.sidebarCollapsed ? 'chevronRight' : 'chevronLeft'" :size="16" />
       <span v-if="!ui.sidebarCollapsed" class="nav-label">Свернуть</span>
     </button>
+
+    <WhatsNewModal v-if="whatsNewOpen" @close="whatsNewOpen = false" />
 
     <div class="sidebar-footer">
       <div class="avatar avatar-sm" :style="{ background: getAvatarColor(auth.user?.displayName) }">
@@ -102,3 +119,20 @@ const adminItems = [
     </div>
   </aside>
 </template>
+
+<style scoped>
+/* «Что нового» — действие в нижней зоне меню (над «Свернуть») */
+.whats-new-btn { position: relative; }
+/* в свёрнутом меню бейдж не помещается — точка на иконке */
+.whats-new-dot {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  margin-left: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  border: 2px solid var(--color-surface);
+}
+</style>

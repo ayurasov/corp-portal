@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
 import EmptyState from '../common/EmptyState.vue'
+import FilePreviewModal from '../common/FilePreviewModal.vue'
 import ModalBase from '../common/ModalBase.vue'
 import StatusBadge from '../StatusBadge.vue'
 import { usePortalStore } from '../../stores/portalStore'
@@ -18,6 +19,7 @@ const ui = useUiStore()
 
 const policy = computed(() => portal.policies.find((p) => p.id === props.policyId))
 const files = ref([])
+const previewFile = ref(null)
 
 onMounted(async () => {
   const { repo } = await import('../../repositories')
@@ -32,6 +34,16 @@ onMounted(async () => {
 function fmtSize(bytes) {
   if (bytes > 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' МБ'
   return Math.round(bytes / 1024) + ' КБ'
+}
+
+const PREVIEW_IMAGE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']
+const PREVIEW_OFFICE = ['doc', 'docx', 'rtf', 'odt', 'xls', 'xlsx', 'ods', 'csv',
+                        'ppt', 'pptx', 'odp', 'txt']
+
+function canPreview(f) {
+  if (!f.contentUrl) return false
+  return f.mimeType === 'application/pdf' || PREVIEW_IMAGE.includes(f.mimeType)
+    || PREVIEW_OFFICE.includes((f.fileName || '').split('.').pop().toLowerCase())
 }
 </script>
 
@@ -83,9 +95,12 @@ function fmtSize(bytes) {
                 <div style="font-weight: 600">{{ f.title }}</div>
                 <div class="muted" style="font-size: 12px">{{ f.fileName }} · {{ fmtSize(f.size) }}</div>
               </td>
-              <td style="width: 110px; text-align: right">
-                <a v-if="f.contentUrl" class="btn btn-sm" :href="f.contentUrl" :download="f.fileName">
-                  <AppIcon name="download" :size="13" /> Скачать
+              <td style="width: 140px; text-align: right; white-space: nowrap">
+                <button v-if="canPreview(f)" class="btn btn-sm" type="button" title="Предпросмотр" @click="previewFile = f">
+                  <AppIcon name="search" :size="13" /> Открыть
+                </button>
+                <a v-if="f.contentUrl" class="btn btn-sm" :href="f.contentUrl" :download="f.fileName" title="Скачать">
+                  <AppIcon name="download" :size="13" />
                 </a>
               </td>
             </tr>
@@ -94,4 +109,6 @@ function fmtSize(bytes) {
       </div>
     </template>
   </ModalBase>
+
+  <FilePreviewModal v-if="previewFile" :file="previewFile" @close="previewFile = null" />
 </template>

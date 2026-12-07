@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import FilePreviewModal from '../components/common/FilePreviewModal.vue'
 import SortTh from '../components/common/SortTh.vue'
 import { useTableSort } from '../utils/tableSort'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
@@ -91,9 +92,9 @@ async function confirmDelete() {
   }
 }
 
-// Предпросмотр: pdf — встроенный просмотрщик, картинки — модалка,
-// офисные форматы (Word/Excel/PowerPoint/rtf/odt) — серверная конвертация в PDF
-const preview = ref(null) // { doc, kind: 'pdf' | 'image', url }
+// Предпросмотр: общий FilePreviewModal (pdf — встроенный просмотрщик,
+// картинки — изображение, офисные форматы — серверная конвертация в PDF)
+const preview = ref(null)
 
 const PREVIEW_IMAGE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']
 const PREVIEW_OFFICE = ['doc', 'docx', 'rtf', 'odt', 'xls', 'xlsx', 'ods', 'csv',
@@ -108,12 +109,7 @@ function canPreview(d) {
 }
 
 function openPreview(d) {
-  if (!canPreview(d)) return
-  const kind = PREVIEW_IMAGE.includes(d.mimeType) ? 'image' : 'pdf'
-  const url = d.mimeType === 'application/pdf'
-    ? d.contentUrl
-    : `/api/documents/${d.id}/preview`
-  preview.value = { doc: d, kind, url }
+  if (canPreview(d)) preview.value = d
 }
 
 // сортировка внутри категории по клику на заголовок
@@ -203,23 +199,7 @@ const grouped = computed(() => {
     </div>
   </template>
 
-  <ModalBase v-if="preview" :title="preview.doc.title" wide @close="preview = null">
-    <div class="muted" style="font-size: 12px; margin-bottom: 8px">{{ preview.doc.fileName }} · {{ fmtSize(preview.doc.size) }}</div>
-    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 10px">
-      <a class="btn btn-sm" :href="preview.doc.contentUrl" :download="preview.doc.fileName">
-        <AppIcon name="download" :size="13" /> Скачать
-      </a>
-    </div>
-    <iframe
-      v-if="preview.kind === 'pdf'"
-      :src="preview.url"
-      style="width: 100%; height: 70vh; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #525659"
-      :title="preview.doc.title"
-    />
-    <div v-else style="text-align: center; background: var(--color-bg); border-radius: var(--radius-sm); padding: 12px">
-      <img :src="preview.doc.contentUrl" :alt="preview.doc.title" style="max-width: 100%; max-height: 70vh">
-    </div>
-  </ModalBase>
+  <FilePreviewModal v-if="preview" :file="preview" @close="preview = null" />
 
   <ModalBase v-if="uploadOpen" title="Загрузка документа" @close="uploadOpen = false">
     <form @submit.prevent="submitUpload">
