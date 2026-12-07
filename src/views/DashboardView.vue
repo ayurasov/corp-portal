@@ -110,6 +110,7 @@ async function load() {
     data.value = await repo.dashboard()
     await render()
   } catch (e) {
+    console.error('[analytics]', e)
     error.value = e.payload?.message || 'Не удалось загрузить аналитику'
   } finally {
     loading.value = false

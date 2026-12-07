@@ -2,7 +2,7 @@
 FROM node:22-alpine AS build
 WORKDIR /build
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm ci
 COPY . .
 # Название организации — параметр продукта (не привязан к конкретной компании)
 ARG VITE_ORG_NAME=""
