@@ -89,11 +89,11 @@ function fmtSize(bytes) {
 </script>
 
 <template>
-  <ModalBase :title="file.title || file.fileName" wide @close="emit('close')">
-    <div class="muted" style="font-size: 12px; margin-bottom: 8px">
+  <ModalBase :title="file.title || file.fileName" wide fill @close="emit('close')">
+    <div class="muted preview-meta">
       {{ file.fileName }} · {{ fmtSize(file.size) }}
     </div>
-    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 10px">
+    <div class="preview-toolbar">
       <a class="btn btn-sm" :href="file.contentUrl" :download="file.fileName">
         <AppIcon name="download" :size="13" /> Скачать
       </a>
@@ -112,23 +112,70 @@ function fmtSize(bytes) {
       <iframe
         v-if="!loading"
         :src="displayUrl"
-        style="width: 100%; height: 72vh; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #525659"
         :title="file.title || file.fileName"
       />
     </div>
-    <div v-else style="text-align: center; background: var(--color-bg); border-radius: var(--radius-sm); padding: 12px">
-      <img :src="displayUrl" :alt="file.title || file.fileName" style="max-width: 100%; max-height: 72vh">
+    <div v-else class="image-wrap">
+      <img :src="displayUrl" :alt="file.title || file.fileName">
     </div>
   </ModalBase>
 </template>
 
 <style scoped>
+.preview-meta {
+  font-size: 12px;
+  margin-bottom: 8px;
+  flex: none;
+}
+.preview-toolbar {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+  flex: none;
+}
+
+/* область просмотра занимает всю оставшуюся высоту окна:
+ * и в обычном размере, и в развёрнутом на весь экран */
+.pdf-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+  display: flex;
+}
+.pdf-wrap iframe {
+  flex: 1;
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #525659;
+}
+
+.image-wrap {
+  flex: 1;
+  min-height: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  overflow: auto;
+}
+.image-wrap img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
 .preview-loading {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 10px;
-  padding: 60px 20px;
+  flex: 1;
+  min-height: 320px;
+  padding: 40px 20px;
   color: var(--color-text-muted);
   background: var(--color-bg);
   border-radius: var(--radius-sm);
@@ -136,7 +183,6 @@ function fmtSize(bytes) {
   text-align: center;
 }
 
-.pdf-wrap { position: relative; }
 .preview-overlay {
   position: absolute;
   inset: 0;
@@ -145,7 +191,6 @@ function fmtSize(bytes) {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 240px;
   background: var(--color-surface);
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);

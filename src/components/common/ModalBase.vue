@@ -13,6 +13,8 @@ import AppIcon from './AppIcon.vue'
 defineProps({
   title: { type: String, default: '' },
   wide: { type: Boolean, default: false },
+  /** Контент растягивается по высоте окна (для просмотрщиков документов) */
+  fill: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close'])
 
@@ -41,7 +43,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <Teleport to="body">
     <div v-backdrop-close="() => emit('close')" class="panel-overlay">
-      <div class="card detail-modal" :class="{ wide, fullscreen }" role="dialog" :aria-label="title">
+      <div class="card detail-modal" :class="{ wide, fullscreen, fill }" role="dialog" :aria-label="title">
         <div class="panel-header">
           <h3>{{ title }}</h3>
           <div class="panel-header-actions">
@@ -71,10 +73,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </template>
 
 <style scoped>
+/* кнопки окна прижаты к правому краю шапки */
 .panel-header-actions {
   display: flex;
   gap: 4px;
   align-items: center;
+  margin-left: auto; /* прижим к правому краю (было на .close-btn) */
+}
+
+.panel-header-actions .close-btn {
+  margin-left: 0;
 }
 
 /* Разворот на весь экран — модалка занимает вьюпорт без прокрутки фона */
@@ -94,5 +102,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .detail-modal.fullscreen .panel-body {
   flex: 1;
   min-height: 0;
+}
+
+/* Режим просмотрщика: контент занимает всю высоту окна —
+ * и в обычном размере (до max-height), и в развёрнутом */
+.detail-modal.fill {
+  height: min(88vh, 900px);
+}
+
+.detail-modal.fill .panel-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.detail-modal.fullscreen.fill {
+  height: 100dvh;
 }
 </style>
