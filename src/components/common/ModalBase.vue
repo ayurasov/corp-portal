@@ -15,6 +15,10 @@ defineProps({
   wide: { type: Boolean, default: false },
   /** Контент растягивается по высоте окна (для просмотрщиков документов) */
   fill: { type: Boolean, default: false },
+  /** Надзаголовок в шапке окна (мелкая подпись над названием) */
+  eyebrow: { type: String, default: '' },
+  /** Подпись под названием в шапке окна */
+  subtitle: { type: String, default: '' },
 })
 const emit = defineEmits(['close'])
 
@@ -45,7 +49,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <div v-backdrop-close="() => emit('close')" class="panel-overlay">
       <div class="card detail-modal" :class="{ wide, fullscreen, fill }" role="dialog" :aria-label="title">
         <div class="panel-header">
-          <h3>{{ title }}</h3>
+          <div class="panel-heading">
+            <span v-if="eyebrow" class="panel-eyebrow">{{ eyebrow }}</span>
+            <h3>{{ title }}</h3>
+            <p v-if="subtitle" class="panel-subtitle">{{ subtitle }}</p>
+          </div>
           <div class="panel-header-actions">
             <button
               class="btn btn-ghost btn-icon close-btn"
@@ -73,6 +81,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </template>
 
 <style scoped>
+/* шапка окна: надзаголовок, название, подпись */
+.panel-heading { min-width: 0; }
+.panel-eyebrow {
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--color-primary);
+  margin-bottom: 3px;
+}
+.panel-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
 /* кнопки окна прижаты к правому краю шапки */
 .panel-header-actions {
   display: flex;

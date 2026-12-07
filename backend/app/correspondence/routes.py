@@ -11,6 +11,7 @@ from app.extensions import db
 from app.models import CorrespondenceRecord
 from app.services import audit
 from app.services.permission_service import require_capability
+from app.text_utils import normalize_text
 
 
 def _payload(r: CorrespondenceRecord) -> dict:
@@ -190,10 +191,10 @@ def next_number():
 def create_record():
     data = request.get_json(silent=True) or {}
     reg_date = _parse_date(data.get("regDate")) or dt.date.today()
-    correspondent = (data.get("correspondent") or "").strip()
+    correspondent = normalize_text(data.get("correspondent"))
     if not correspondent:
         return jsonify(error="invalid_request", message="Укажите корреспондента"), 400
-    reg_number = (data.get("regNumber") or "").strip()
+    reg_number = normalize_text(data.get("regNumber"))
     if not reg_number:
         return jsonify(error="invalid_request", message="Укажите регистрационный номер"), 400
     r = CorrespondenceRecord(
@@ -201,14 +202,14 @@ def create_record():
         reg_number=reg_number[:32],
         reg_date=reg_date,
         correspondent=correspondent[:250],
-        counterparty_person=(data.get("counterpartyPerson") or "").strip() or None,
-        subject=(data.get("subject") or "").strip() or None,
-        doc_number=(data.get("docNumber") or "").strip() or None,
+        counterparty_person=normalize_text(data.get("counterpartyPerson")) or None,
+        subject=normalize_text(data.get("subject")) or None,
+        doc_number=normalize_text(data.get("docNumber")) or None,
         doc_date=_parse_date(data.get("docDate")),
-        delivery_method=(data.get("deliveryMethod") or "").strip() or None,
-        responsible=(data.get("responsible") or "").strip() or None,
-        executor=(data.get("executor") or "").strip() or None,
-        phone=(data.get("phone") or "").strip() or None,
+        delivery_method=normalize_text(data.get("deliveryMethod")) or None,
+        responsible=normalize_text(data.get("responsible")) or None,
+        executor=normalize_text(data.get("executor")) or None,
+        phone=normalize_text(data.get("phone")) or None,
     )
     db.session.add(r)
     db.session.commit()

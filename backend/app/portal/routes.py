@@ -13,6 +13,7 @@ from app.extensions import db
 from app.models import (Announcement, CorrespondenceRecord, Department, Duty,
                         Employee, PolicyDocument, Position)
 from app.portal import portal_bp
+from app.text_utils import normalize_like, normalize_text
 
 
 def _employee_payload(e: Employee) -> dict:
@@ -115,9 +116,9 @@ def update_announcement(announcement_id):
         title = (data.get("title") or "").strip()
         if not title:
             return jsonify(error="invalid_request", message="Заголовок не может быть пустым"), 400
-        a.title = title[:200]
+        a.title = normalize_text(title)[:200]
     if "body" in data:
-        a.body = (data.get("body") or "").strip()
+        a.body = normalize_text(data.get("body"))
     if "isImportant" in data:
         a.is_important = bool(data.get("isImportant"))
     db.session.commit()
@@ -142,7 +143,7 @@ def delete_announcement(announcement_id):
 def list_employees():
     from app.services.permission_service import has_capability
 
-    q = (request.args.get("q") or "").strip()
+    q = normalize_like(request.args.get("q"))
     department = (request.args.get("department") or "").strip()
     location = (request.args.get("location") or "").strip()
     work_format = (request.args.get("workFormat") or "").strip()
@@ -180,10 +181,10 @@ def global_search():
     from app.models import CalendarEvent, DocumentFile
     from app.services.document_service import can_see_document
 
-    q = (request.args.get("q") or "").strip()
+    q = normalize_like(request.args.get("q"))
     empty = jsonify(employees=[], policies=[], files=[], duties=[],
                     announcements=[], correspondence=[], events=[])
-    if len(q) < 2:
+    if len(normalize_text(request.args.get("q"))) < 2:
         return empty
     like = f"%{q}%"
 
@@ -293,21 +294,21 @@ def _resolve_position(name: str):
 def _apply_employee_fields(e: Employee, data: dict) -> str | None:
     """Заполняет поля из payload; возвращает текст ошибки или None."""
     if "fullName" in data:
-        full_name = (data.get("fullName") or "").strip()
+        full_name = normalize_text(data.get("fullName"))
         if not full_name or len(full_name) > 160:
             return "ФИО: от 1 до 160 символов"
         e.full_name = full_name
     if "department" in data:
-        dept_name = (data.get("department") or "").strip()
+        dept_name = normalize_text(data.get("department"))
         e.department_id = None
         if dept_name:
             department = next((d for d in Department.query.all()
-                               if (d.name or "").lower() == dept_name.lower()), None)
+                               if normalize_text(d.name).lower() == dept_name.lower()), None)
             if department is None:
                 return f"Подразделение «{dept_name}» не найдено"
             e.department_id = department.id
     if "position" in data:
-        pos_name = (data.get("position") or "").strip()
+        pos_name = normalize_text(data.get("position"))
         e.position_id = None
         if pos_name:
             if len(pos_name) > 160:
@@ -317,7 +318,7 @@ def _apply_employee_fields(e: Employee, data: dict) -> str | None:
                                  ("phoneExt", "phone_ext", 16), ("telegram", "telegram", 64),
                                  ("workMode", "work_mode", 80), ("location", "location", 120)):
         if field in data:
-            value = (data.get(field) or "").strip()
+            value = normalize_text(data.get(field))
             if len(value) > limit:
                 return f"{field}: не длиннее {limit} символов"
             setattr(e, column, value or None)
@@ -341,7 +342,7 @@ def create_employee():
     data = request.get_json(silent=True) or {}
     if not (data.get("fullName") or "").strip():
         return jsonify(error="invalid_request", message="ФИО обязательно"), 400
-    e = Employee(full_name=data["fullName"].strip()[:160])
+    e = Employee(full_name=normalize_text(data["fullName"])[:160])
     error = _apply_employee_fields(e, data)
     if error:
         return jsonify(error="invalid_request", message=error), 400
@@ -550,12 +551,13 @@ def update_policy(policy_id):
         title = (data.get("title") or "").strip()
         if not title:
             return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
-        p.title = title[:250]
+        p.title = normalize_text(title)[:250]
     for field, column in (("number", "number"), ("section", "section"),
                           ("description", "description"), ("responsible", "responsible"),
                           ("version", "version"), ("docType", "doc_type")):
         if field in data:
-            setattr(p, column, (data.get(field) or "").strip() or None if field != "description" else (data.get(field) or "").strip())
+            value = normalize_text(data.get(field))
+            setattr(p, column, value or None if field != "description" else value)
     if "actionStatus" in data and data["actionStatus"] in POLICY_STATUSES_ACTION:
         p.action_status = data["actionStatus"]
     if "approvalStatus" in data and data["approvalStatus"] in POLICY_STATUSES_APPROVAL:
@@ -694,9 +696,9 @@ def update_department(dept_id):
         name = (data.get("name") or "").strip()
         if not name:
             return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
-        d.name = name[:160]
+        d.name = normalize_text(name)[:160]
     if "description" in data:
-        d.description = (data.get("description") or "").strip()
+        d.description = normalize_text(data.get("description"))
     if "parentId" in data:
         raw = data.get("parentId")
         if raw in (None, "", 0):
