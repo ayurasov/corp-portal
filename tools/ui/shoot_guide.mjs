@@ -1,11 +1,19 @@
 // Съёмка скриншотов разделов портала для онлайн-руководства (public/guide/).
 // Скриншоты «живые» — с реального стенда и данными.
+//
+// Отбор по именам: CP_ONLY=sync- node tools/ui/shoot_guide.mjs снимет только
+// снимки, чьё имя начинается с указанных префиксов (через запятую). Остальные
+// снимки не трогаются — это удобно, когда меняется один раздел руководства.
 import { chmodSync, mkdirSync } from 'node:fs'
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
 const BASE = 'http://192.168.2.129:4090'
 const OUT = '/home/ayurasov/corp-portal/public/guide'
+const ONLY = (process.env.CP_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean)
 mkdirSync(OUT, { recursive: true })
+
+/** Пропустить снимок: задан отбор и имя ему не подходит. */
+const skip = (name) => ONLY.length > 0 && !ONLY.some((prefix) => name.startsWith(prefix))
 
 // Chromium создаёт файлы с правами 600 — веб-сервер в контейнере их не прочитает
 // (nginx отдаёт 403). Поэтому права выставляем явно.
@@ -27,6 +35,7 @@ await page.waitForSelector('.sidebar', { timeout: 15000 })
 await page.waitForTimeout(800)
 
 async function shot(path, name, { wait = 900, before = null } = {}) {
+  if (skip(name)) return
   await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' })
   await page.waitForTimeout(wait)
   if (before) await before()
@@ -50,9 +59,11 @@ const input = page.locator('input[placeholder*="Поиск"], input[placeholder*
 await input.click()
 await input.fill('регламент')
 await page.waitForTimeout(1500)
-await page.screenshot({ path: `${OUT}/search.png` })
-save('search')
-console.log('✓ search')
+if (!skip('search')) {
+  await page.screenshot({ path: `${OUT}/search.png` })
+  save('search')
+  console.log('✓ search')
+}
 
 // Корпоративные реестры (v1.5.0)
 await shot('/counterparties', 'counterparties', { wait: 1500 })
@@ -70,9 +81,11 @@ if (await rowBoxes.count() >= 2) {
   await rowBoxes.nth(1).check()
   await page.waitForTimeout(600)
 }
-await page.screenshot({ path: `${OUT}/bulk.png` })
-save('bulk')
-console.log('✓ bulk')
+if (!skip('bulk')) {
+  await page.screenshot({ path: `${OUT}/bulk.png` })
+  save('bulk')
+  console.log('✓ bulk')
+}
 
 // Извещения: лента с закреплением и непрочитанными (v1.6.0)
 await shot('/announcements', 'announcements', { wait: 1500 })
@@ -91,9 +104,11 @@ if (await createButton.count()) {
     await page.waitForTimeout(500)
   }
 }
-await page.screenshot({ path: `${OUT}/editor.png` })
-save('editor')
-console.log('✓ editor')
+if (!skip('editor')) {
+  await page.screenshot({ path: `${OUT}/editor.png` })
+  save('editor')
+  console.log('✓ editor')
+}
 await page.keyboard.press('Escape')
 
 // Настройки уведомлений: тихие часы и порог напоминаний (v1.6.0)
@@ -104,15 +119,44 @@ if (await notifTab.count()) {
   await notifTab.click()
   await page.waitForTimeout(900)
 }
-await page.screenshot({ path: `${OUT}/notifications.png` })
-save('notifications')
-console.log('✓ notifications')
+if (!skip('notifications')) {
+  await page.screenshot({ path: `${OUT}/notifications.png` })
+  save('notifications')
+  console.log('✓ notifications')
+}
 
 // Администрирование: вкладка пользователей (фильтры, сводка, экспорт/импорт)
 await shot('/admin?tab=users', 'admin-users', { wait: 1500 })
 
 // Администрирование: состояние системы
 await shot('/admin?tab=health', 'health', { wait: 1500 })
+
+// Живая синхронизация со старым порталом (v1.7.0): четыре блока вкладки.
+// Снимаем саму карточку блока, а не видимую область: нижний блок страницы
+// прокрутить к верху нельзя (страница кончается), и снимок «Сверки» совпал бы
+// со снимком «Конфликтов».
+await page.goto(`${BASE}/admin?tab=sync`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(2500)
+const blockShot = async (title, name) => {
+  if (skip(name)) return
+  const heading = page.locator('h3.sync-block-title', { hasText: title }).first()
+  if (!(await heading.count())) {
+    console.log(`✗ ${name}: блок «${title}» не найден`)
+    return
+  }
+  // карточка блока — по точному классу: у шапки блока класс «sync-block-head»
+  const card = heading.locator(
+    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " sync-block ")][1]')
+  await card.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(400)
+  await card.screenshot({ path: `${OUT}/${name}.png` })
+  save(name)
+  console.log(`✓ ${name}`)
+}
+await blockShot('Источники', 'sync-sources')
+await blockShot('Журнал', 'sync-journal')
+await blockShot('Конфликты', 'sync-conflicts')
+await blockShot('Сверка', 'sync-reconcile')
 
 // Настройки пользователя: тема, плотность, размер страницы
 await shot('/settings', 'settings', { wait: 1200 })
@@ -124,9 +168,11 @@ await page.click('.current-user')
 await page.waitForTimeout(400)
 await page.click('button[aria-label="Открыть профиль"]')
 await page.waitForTimeout(900)
-await page.screenshot({ path: `${OUT}/profile.png` })
-save('profile')
-console.log('✓ profile')
+if (!skip('profile')) {
+  await page.screenshot({ path: `${OUT}/profile.png` })
+  save('profile')
+  console.log('✓ profile')
+}
 
 // Поиск по содержимому вложений (v1.6.1): область «Содержимое» и фрагмент найденного
 const candidates = ['регламент', 'приказ', 'договор', 'служба', 'отдел', 'порядок']
@@ -154,9 +200,11 @@ if (contentQuery) {
     await page.waitForTimeout(1500)
   }
 }
-await page.screenshot({ path: `${OUT}/content-search.png` })
-save('content-search')
-console.log(`✓ content-search${contentQuery ? ` (запрос: ${contentQuery})` : ' (подходящий запрос не найден)'}`)
+if (!skip('content-search')) {
+  await page.screenshot({ path: `${OUT}/content-search.png` })
+  save('content-search')
+  console.log(`✓ content-search${contentQuery ? ` (запрос: ${contentQuery})` : ' (подходящий запрос не найден)'}`)
+}
 
 // Печатная форма карточки сотрудника (v1.6.1)
 const employeeId = await page.evaluate(async () => {

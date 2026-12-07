@@ -10,6 +10,10 @@ import {
   mockAnnouncements, mockCounterparties, mockDirectories, mockDocuments, mockDuties, mockEmployees,
   mockInfrastructure, mockMedia, mockPolicies, mockSoftware, mockStands, mockUser,
 } from './mock/mockData'
+import {
+  mockSyncConflicts, mockSyncReconcile, mockSyncRequestRun, mockSyncResolveConflict,
+  mockSyncRun, mockSyncRuns, mockSyncSources,
+} from './mock/mockSync'
 
 const MODE = import.meta.env.VITE_API_MODE || 'http'
 
@@ -499,6 +503,41 @@ const mockRepo = {
     await delay()
     return { total: mockDocuments.length, indexed: mockDocuments.length, byStatus: { ok: mockDocuments.length } }
   },
+  /** Источники синхронизации — в mock-режиме демонстрационный набор. */
+  async syncSources() {
+    await delay()
+    return mockSyncSources()
+  },
+  /** Журнал запусков — в mock-режиме демонстрационная выборка. */
+  async syncRuns(params = {}) {
+    await delay()
+    return mockSyncRuns(params)
+  },
+  /** Ручной запуск — в mock-режиме запись в очереди без воркера. */
+  async syncRequestRun(source) {
+    await delay()
+    return mockSyncRequestRun(source)
+  },
+  /** Один запуск — в mock-режиме запись демо-журнала со списком изменений. */
+  async syncRun(id) {
+    await delay()
+    return mockSyncRun(id)
+  },
+  /** Конфликты — в mock-режиме демонстрационные расхождения. */
+  async syncConflicts(params = {}) {
+    await delay()
+    return mockSyncConflicts(params)
+  },
+  /** Разрешение конфликта — в mock-режиме конфликт помечается решённым. */
+  async syncResolveConflict(id, choice) {
+    await delay()
+    return mockSyncResolveConflict(id, choice)
+  },
+  /** Отчёт сверки списков — в mock-режиме демонстрационный отчёт. */
+  async syncReconcile() {
+    await delay()
+    return mockSyncReconcile()
+  },
   /** Печатная форма реестра — в mock-режиме тот же набор, что и в списке. */
   async registryPrint(name, params = {}) {
     await delay()
@@ -542,7 +581,7 @@ const mockRepo = {
     await delay()
     return {
       status: 'ok',
-      version: '1.6.1',
+      version: '1.7.0',
       checks: [
         { name: 'database', ok: true, detail: 'База данных отвечает' },
         { name: 'database_response_time', ok: true, detail: '0 мс (порог 1000 мс)' },
@@ -642,6 +681,21 @@ const httpRepo = {
   documentTextIndex: () => http.get('/documents/text-index'),
   /** Печатная форма реестра: те же фильтры, что в выгрузке, и ids выбранных строк. */
   registryPrint: (name, params) => http.get(`/${name}/print`, params),
+  // --- v1.7.0: журнал живой синхронизации (доступ по полномочию integrations.manage) ---
+  /** Источники синхронизации и последний запуск по каждому. */
+  syncSources: () => http.get('/sync/sources'),
+  /** Журнал запусков: {source, status, page, perPage}. */
+  syncRuns: (params) => http.get('/sync/runs', params),
+  /** Ручной запуск: постановка задания в очередь воркера. */
+  syncRequestRun: (source) => http.post('/sync/runs', { source }),
+  /** Один запуск со списком изменений. */
+  syncRun: (id) => http.get(`/sync/runs/${id}`),
+  /** Конфликты: {resolved: '0' | '1' | 'all', source, page, perPage}. */
+  syncConflicts: (params) => http.get('/sync/conflicts', params),
+  /** Разрешение конфликта: choice = 'source' | 'portal'. */
+  syncResolveConflict: (id, choice) => http.post(`/sync/conflicts/${id}/resolve`, { choice }),
+  /** Последний отчёт сверки списков источника. */
+  syncReconcile: () => http.get('/sync/reconcile'),
   correspondenceRecord: (id) => http.get(`/correspondence/${id}`),
   updateCorrespondence: (id, payload) => http.patch(`/correspondence/${id}`, payload),
   updateCalendarEvent: (id, payload) => http.patch(`/calendar/${id}`, payload),

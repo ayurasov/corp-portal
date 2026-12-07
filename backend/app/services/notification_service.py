@@ -19,6 +19,7 @@ CATALOGUE = {
     "document.published": {"label": "Новые документы", "default": True},
     "correspondence.registered": {"label": "Новые записи корреспонденции", "default": True},
     "birthday.reminder": {"label": "Дни рождения (за 3 дня)", "default": True},
+    "sync.changed": {"label": "Изменения из внешнего источника", "default": True},
 }
 
 # Зарезервированные ключи настроек (рядом с ключами типов в одном словаре).
@@ -257,6 +258,49 @@ def notify_capability_holders(type_: str, title: str, body: str = "",
         and (exclude_user_id is None or user.id != exclude_user_id)
     ]
     return notify(recipients, type_, title, body, link=link)
+
+
+# Вкладка «Синхронизация» в администрировании (вкладки выбираются
+# параметром ?tab=, см. src/views/AdminView.vue).
+SYNC_LINK = "/admin?tab=sync"
+
+
+def _sync_source_title(source: str) -> str:
+    """Название источника синхронизации для уведомления."""
+    from app.sync.sources import source_by_name
+    from app.sync.types import SOURCE_ALL, SOURCE_RECONCILE
+
+    if source == SOURCE_ALL:
+        return "все источники"
+    if source == SOURCE_RECONCILE:
+        return "сверка списков"
+    spec = source_by_name(source or "")
+    return spec.title if spec is not None else (source or "источник")
+
+
+def notify_sync_result(run, *, capability: str = "integrations.manage") -> int:
+    """Уведомление о результате запуска синхронизации — одно на запуск.
+
+    Получатели — активные пользователи с полномочием ``capability``
+    (по умолчанию «Интеграции»): только им виден журнал синхронизации.
+    Пустой запуск — ни одного создания, обновления или конфликта — не
+    уведомляет никого: тихий запуск не шумит.
+
+    ``run`` — запись запуска (``SyncRun``). Возвращает число созданных
+    уведомлений.
+    """
+    created = int(getattr(run, "created", 0) or 0)
+    updated = int(getattr(run, "updated", 0) or 0)
+    conflicts = int(getattr(run, "conflicts", 0) or 0)
+    if not (created or updated or conflicts):
+        return 0
+    title = f"Синхронизация: {_sync_source_title(getattr(run, 'source', '') or '')}"
+    body = f"Создано {created}, обновлено {updated}, конфликтов {conflicts}"
+    if conflicts:
+        body += f". Требуют решения: {conflicts}"
+    body += "."
+    return notify_capability_holders("sync.changed", title, body,
+                                     capability=capability, link=SYNC_LINK)
 
 
 def generate_birthday_digest(user_id: int) -> int:

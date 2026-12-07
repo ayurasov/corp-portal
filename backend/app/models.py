@@ -162,6 +162,11 @@ class CorrespondenceRecord(db.Model):
     # в журнале встречаются названия, которых нет в справочнике, поэтому ссылка
     # заполняется только при выборе из справочника или точном совпадении.
     counterparty_id = db.Column(db.Integer, db.ForeignKey("counterparties.id"), index=True)
+    # Живая синхронизация (v1.7.0): когда запись последний раз пришла из
+    # источника и когда её правили в портале. По разнице видно, что правка
+    # сделана человеком после синхронизации — такой случай не перезаписывается.
+    source_synced_at = db.Column(db.DateTime)
+    updated_at = db.Column(db.DateTime, onupdate=dt.datetime.utcnow)
 
 
 class IntegrationKey(db.Model):
@@ -264,6 +269,11 @@ class Employee(db.Model):
     photo_file = db.Column(db.String(255))  # имя файла в PHOTOS_DIR (instance/photos)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    # Живая синхронизация (v1.7.0): когда запись последний раз пришла из
+    # источника и когда её правили в портале. По разнице видно, что правка
+    # сделана человеком после синхронизации — такой случай не перезаписывается.
+    source_synced_at = db.Column(db.DateTime)
+    updated_at = db.Column(db.DateTime, onupdate=dt.datetime.utcnow)
     # непосредственный руководитель (на портале — поле «Руководитель» карточки
     # DocLib3). По нему восстанавливается иерархия отделов.
     manager_id = db.Column(db.Integer, db.ForeignKey("employees.id"), index=True)
@@ -291,6 +301,11 @@ class Announcement(db.Model):
     is_pinned = db.Column(db.Boolean, nullable=False, default=False, index=True)
     author_name = db.Column(db.String(160), nullable=False, default="Администрация")
     published_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    # Живая синхронизация (v1.7.0): когда запись последний раз пришла из
+    # источника и когда её правили в портале. По разнице видно, что правка
+    # сделана человеком после синхронизации — такой случай не перезаписывается.
+    source_synced_at = db.Column(db.DateTime)
+    updated_at = db.Column(db.DateTime, onupdate=dt.datetime.utcnow)
 
 
 class AnnouncementRead(db.Model):
@@ -339,6 +354,8 @@ class PolicyDocument(db.Model):
     updated_at = db.Column(
         db.DateTime, nullable=False, default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow
     )
+    # Живая синхронизация (v1.7.0): когда запись последний раз пришла из источника.
+    source_synced_at = db.Column(db.DateTime)
 
 
 class Duty(db.Model):
@@ -356,6 +373,11 @@ class Duty(db.Model):
     status = db.Column(db.String(48), nullable=False, default="ДЕЙСТВУЕТ")
     version = db.Column(db.String(16))
     description = db.Column(db.Text, default="")
+    # Живая синхронизация (v1.7.0): когда запись последний раз пришла из
+    # источника и когда её правили в портале. По разнице видно, что правка
+    # сделана человеком после синхронизации — такой случай не перезаписывается.
+    source_synced_at = db.Column(db.DateTime)
+    updated_at = db.Column(db.DateTime, onupdate=dt.datetime.utcnow)
 
 
 class DocumentBlob(db.Model):
@@ -444,6 +466,66 @@ class DocumentText(db.Model):
     indexed_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
 
     file = db.relationship("DocumentFile", back_populates="text")
+
+
+# --- Журнал живой синхронизации с внешним источником (релиз 1.7.0) ---
+
+
+class SyncRun(db.Model):
+    """Один запуск синхронизации: очередь, выполнение и итоговые счётчики."""
+
+    __tablename__ = "sync_runs"
+
+    id = db.Column(db.Integer, primary_key=True)
+    # источник: имя из app.sync.sources, «all» (все источники) или «reconcile»
+    source = db.Column(db.String(64), nullable=False, index=True)
+    # повод: schedule (по расписанию) | manual (из администрирования)
+    trigger = db.Column(db.String(16), nullable=False, default="schedule")
+    # queued (ждёт воркера) | running | success | partial | failed
+    status = db.Column(db.String(16), nullable=False, default="queued", index=True)
+    requested_by = db.Column(db.String(160))     # логин при ручном запуске
+    started_at = db.Column(db.DateTime)
+    finished_at = db.Column(db.DateTime)
+    fetched = db.Column(db.Integer, nullable=False, default=0)     # записей пришло
+    created = db.Column(db.Integer, nullable=False, default=0)
+    updated = db.Column(db.Integer, nullable=False, default=0)
+    unchanged = db.Column(db.Integer, nullable=False, default=0)
+    conflicts = db.Column(db.Integer, nullable=False, default=0)
+    errors = db.Column(db.Integer, nullable=False, default=0)
+    message = db.Column(db.Text)                 # ошибка или краткая сводка
+    details = db.Column(JSON)                    # подробности (например, отчёт сверки)
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    changes = db.relationship(
+        "SyncChange", back_populates="run", cascade="all, delete-orphan",
+        order_by="SyncChange.id",
+    )
+
+
+class SyncChange(db.Model):
+    """Что именно изменилось в одном запуске; конфликт — тоже запись."""
+
+    __tablename__ = "sync_changes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    run_id = db.Column(db.Integer, db.ForeignKey("sync_runs.id"), nullable=False, index=True)
+    source = db.Column(db.String(64), nullable=False, index=True)
+    source_id = db.Column(db.String(64), index=True)
+    entity = db.Column(db.String(32), nullable=False)   # correspondence | duty | policy | announcement | employee
+    entity_id = db.Column(db.Integer, index=True)
+    # created | updated | conflict | error | skipped
+    action = db.Column(db.String(16), nullable=False, index=True)
+    summary = db.Column(db.String(255))                 # по-человечески: «Письмо № 123 — тема»
+    # {поле: [значение в портале, значение в источнике]} — для конфликта нужно,
+    # чтобы применить вариант источника позже, не запрашивая источник снова.
+    fields = db.Column(JSON)
+    # чем закончился конфликт: source (взять источник) | portal (оставить портал)
+    resolution = db.Column(db.String(16))
+    resolved_by = db.Column(db.String(160))
+    resolved_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    run = db.relationship("SyncRun", back_populates="changes")
 
 
 # --- Корпоративные реестры компании (списки старого портала bps-dc) ---

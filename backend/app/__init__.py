@@ -62,6 +62,7 @@ def _register_blueprints(app: Flask) -> None:
     from app.registries import registries_bp
     from app.settings import settings_bp
     from app.setup import setup_bp
+    from app.sync import sync_bp
     from app.users import users_bp
 
     app.register_blueprint(auth_bp)
@@ -77,6 +78,7 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(preferences_bp)
     app.register_blueprint(history_bp)
     app.register_blueprint(registries_bp)
+    app.register_blueprint(sync_bp)
 
 
 def _register_error_handlers(app: Flask) -> None:

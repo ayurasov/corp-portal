@@ -8,6 +8,7 @@ import UsersTab from '../components/admin/UsersTab.vue'
 import SettingsTab from '../components/admin/SettingsTab.vue'
 import StructureTab from '../components/admin/StructureTab.vue'
 import IntegrationsTab from '../components/admin/IntegrationsTab.vue'
+import SyncPanel from '../components/admin/SyncPanel.vue'
 import AuditTab from '../components/admin/AuditTab.vue'
 import HealthTab from '../components/admin/HealthTab.vue'
 import { useAuthStore } from '../stores/authStore'
@@ -23,6 +24,7 @@ const tabs = computed(() => [
   { id: 'structure', label: 'Структура', icon: 'building', capability: 'org.manage' },
   { id: 'settings', label: 'Настройки', icon: 'settings', capability: 'settings.manage' },
   { id: 'integrations', label: 'Интеграции', icon: 'link', capability: 'integrations.manage' },
+  { id: 'sync', label: 'Синхронизация', icon: 'repeat', capability: 'integrations.manage' },
   { id: 'audit', label: 'Аудит', icon: 'history', capability: 'audit.view' },
   { id: 'health', label: 'Состояние', icon: 'info', capability: 'health.view' },
 ].filter((t) => auth.can(t.capability)))
@@ -71,6 +73,7 @@ function select(id) {
   <StructureTab v-else-if="active === 'structure'" />
   <SettingsTab v-else-if="active === 'settings'" />
   <IntegrationsTab v-else-if="active === 'integrations'" />
+  <SyncPanel v-else-if="active === 'sync'" />
   <AuditTab v-else-if="active === 'audit'" />
   <HealthTab v-else-if="active === 'health'" />
 </template>

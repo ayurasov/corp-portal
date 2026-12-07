@@ -45,6 +45,37 @@ services:
       db:
         condition: service_healthy
 
+  # Живая синхронизация со старым порталом (v1.7.0): отдельный воркер.
+  # К источнику (bps-dc) обращается только он — веб-приложение ставит задания
+  # в очередь и читает журнал. Учётные данные монтируются только на чтение и
+  # в репозиторий не попадают.
+  sync:
+    image: corp-portal-backend:latest
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["python", "scripts/sync_worker.py", "--watch"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg2://corp_portal:corp_portal@db:5432/corp_portal}
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      # Миграции выполняет только веб-приложение: два контейнера, стартующие
+      # одновременно, гонялись бы за одну и ту же ревизию Alembic.
+      AUTO_MIGRATE: "false"
+      # Полный плановый прогон — раз в SYNC_INTERVAL_SECONDS.
+      SYNC_INTERVAL_SECONDS: ${SYNC_INTERVAL_SECONDS:-1800}
+      # Очередь ручных запусков из администрирования опрашивается часто, чтобы
+      # нажатая кнопка «Запустить» не ждала планового цикла.
+      SYNC_QUEUE_POLL_SECONDS: ${SYNC_QUEUE_POLL_SECONDS:-15}
+      # файл с учётными данными источника внутри контейнера
+      BPS_DC_CREDENTIALS_FILE: /run/bps-dc/credentials
+    volumes:
+      - ./backend/instance:/srv/app/instance
+      - ${BPS_DC_CREDENTIALS_HOST_FILE:-${HOME}/corp-portal-research/scripts/fetch_list_items.sh}:/run/bps-dc/credentials:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
   frontend:
     build:
       context: .

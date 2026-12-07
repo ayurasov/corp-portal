@@ -3,8 +3,10 @@ FROM python:3.12-slim
 WORKDIR /srv/app
 
 # LibreOffice headless: быстрый просмотр офисных документов (конвертация в PDF)
+# curl: клиент живой синхронизации (v1.7.0) читает списки старого портала по SOAP
+# с NTLM-авторизацией; в slim-образе curl не установлен.
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-        libreoffice-writer libreoffice-calc libreoffice-impress \
+        libreoffice-writer libreoffice-calc libreoffice-impress curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
