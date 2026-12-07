@@ -90,10 +90,8 @@ function fmtSize(bytes) {
 
 <template>
   <ModalBase :title="file.title || file.fileName" wide fill @close="emit('close')">
-    <div class="muted preview-meta">
-      {{ file.fileName }} · {{ fmtSize(file.size) }}
-    </div>
     <div class="preview-toolbar">
+      <span class="muted preview-meta">{{ file.fileName }} · {{ fmtSize(file.size) }}</span>
       <a class="btn btn-sm" :href="file.contentUrl" :download="file.fileName">
         <AppIcon name="download" :size="13" /> Скачать
       </a>
@@ -122,17 +120,21 @@ function fmtSize(bytes) {
 </template>
 
 <style scoped>
-.preview-meta {
-  font-size: 12px;
-  margin-bottom: 8px;
-  flex: none;
-}
+/* имя файла слева, «Скачать» справа — одна строка вместо двух */
 .preview-toolbar {
   display: flex;
   gap: 8px;
-  justify-content: flex-end;
+  align-items: center;
   margin-bottom: 10px;
   flex: none;
+}
+.preview-meta {
+  font-size: 12px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* область просмотра занимает всю оставшуюся высоту окна:
