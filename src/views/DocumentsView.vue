@@ -91,20 +91,29 @@ async function confirmDelete() {
   }
 }
 
-// Предпросмотр: pdf — встроенный просмотрщик браузера, картинки — модалка,
-// остальные форматы — только скачивание
-const preview = ref(null) // { doc, kind: 'pdf' | 'image' }
+// Предпросмотр: pdf — встроенный просмотрщик, картинки — модалка,
+// офисные форматы (Word/Excel/PowerPoint/rtf/odt) — серверная конвертация в PDF
+const preview = ref(null) // { doc, kind: 'pdf' | 'image', url }
 
 const PREVIEW_IMAGE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']
+const PREVIEW_OFFICE = ['doc', 'docx', 'rtf', 'odt', 'xls', 'xlsx', 'ods', 'csv',
+                        'ppt', 'pptx', 'odp', 'txt']
+
+const ext = (name) => (name || '').split('.').pop().toLowerCase()
 
 function canPreview(d) {
   if (!d.contentUrl) return false
   return d.mimeType === 'application/pdf' || PREVIEW_IMAGE.includes(d.mimeType)
+    || PREVIEW_OFFICE.includes(ext(d.fileName))
 }
 
 function openPreview(d) {
   if (!canPreview(d)) return
-  preview.value = { doc: d, kind: d.mimeType === 'application/pdf' ? 'pdf' : 'image' }
+  const kind = PREVIEW_IMAGE.includes(d.mimeType) ? 'image' : 'pdf'
+  const url = d.mimeType === 'application/pdf'
+    ? d.contentUrl
+    : `/api/documents/${d.id}/preview`
+  preview.value = { doc: d, kind, url }
 }
 
 // сортировка внутри категории по клику на заголовок
@@ -203,7 +212,7 @@ const grouped = computed(() => {
     </div>
     <iframe
       v-if="preview.kind === 'pdf'"
-      :src="preview.doc.contentUrl"
+      :src="preview.url"
       style="width: 100%; height: 70vh; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: #525659"
       :title="preview.doc.title"
     />

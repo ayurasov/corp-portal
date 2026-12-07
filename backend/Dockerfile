@@ -2,6 +2,11 @@ FROM python:3.12-slim
 
 WORKDIR /srv/app
 
+# LibreOffice headless: быстрый просмотр офисных документов (конвертация в PDF)
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+        libreoffice-writer libreoffice-calc libreoffice-impress \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir psycopg2-binary -r requirements.txt
 

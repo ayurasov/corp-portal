@@ -85,6 +85,31 @@ def categories():
     return jsonify(items=sorted(c for c in visible_cats if c))
 
 
+@documents_bp.route("/<int:doc_id>/preview", methods=["GET"])
+@login_required
+def preview(doc_id):
+    """Быстрый просмотр: pdf отдаётся как есть, офисные форматы конвертируются
+    в PDF (LibreOffice headless) и кэшируются по sha256 блоба."""
+    from app.services import preview_service
+
+    d = db.session.get(DocumentFile, doc_id)
+    if d is None or not document_service.can_see_document(_current_user(), d):
+        return jsonify(error="not_found", message="Документ не найден"), 404
+    try:
+        path = preview_service.preview_pdf_path(d)
+    except preview_service.PreviewUnavailable as exc:
+        return jsonify(error="preview_unavailable", message=str(exc)), 422
+    if path is None:
+        # оригинал уже pdf — отдаём inline
+        return content(doc_id)
+
+    from flask import send_file
+    resp = send_file(path, mimetype="application/pdf")
+    resp.headers["Content-Disposition"] = f"inline; filename*=UTF-8''{quote('просмотр-' + d.file_name + '.pdf')}"
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
 @documents_bp.route("/<int:doc_id>/content", methods=["GET"])
 @login_required
 def content(doc_id):

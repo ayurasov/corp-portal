@@ -64,10 +64,15 @@ function goToSection(name, q, extra = {}) {
   router.push({ name, query: q ? { q, ...extra } : extra })
 }
 
-/** Найденный файл: pdf/картинки открываем напрямую, остальное скачиваем */
+/** Найденный файл: pdf/картинки — напрямую, офисные — серверный предпросмотр */
+const OFFICE_EXT = ['doc', 'docx', 'rtf', 'odt', 'xls', 'xlsx', 'ods', 'ppt', 'pptx', 'odp', 'txt']
 function openFile(f) {
   resetSearch()
-  window.open(f.contentUrl, '_blank', 'noopener')
+  const ext = (f.fileName || '').split('.').pop().toLowerCase()
+  const url = f.mimeType === 'application/pdf' || !OFFICE_EXT.includes(ext)
+    ? f.contentUrl
+    : `/api/documents/${f.id}/preview`
+  window.open(url, '_blank', 'noopener')
 }
 
 async function logout() {

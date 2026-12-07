@@ -800,3 +800,32 @@ def test_correspondence_attachments(client):
     assert not items[0]["attachments"]
 
     client.delete(f"/api/correspondence/{rid}")
+
+
+def test_document_preview_conversion(client, app, tmp_path):
+    """Быстрый просмотр: pdf отдаётся как есть; офисный формат конвертируется."""
+    import os
+
+    from app.models import DocumentFile
+    from app.services import document_service
+
+    _login(client)
+    with client.application.app_context():
+        doc = document_service.save_document(
+            title="Документ на просмотр", file_name="просмотр.txt",
+            content="Первая строка\nВторая строка\n".encode("utf-8"),
+            uploaded_by="admin")
+        from app.extensions import db as _dbx
+        _dbx.session.commit()
+        client.application.config["PREVIEW_CACHE_DIR"] = str(tmp_path / "cache")
+        doc_id = doc.id
+
+    res = client.get(f"/api/documents/{doc_id}/preview")
+    # txt LibreOffice конвертирует; если soffice отсутствует в окружении теста —
+    # ожидаем честный 422 preview_unavailable, но не 500
+    if res.status_code == 200:
+        assert res.mimetype == "application/pdf"
+        assert res.data.startswith(b"%PDF")
+    else:
+        assert res.status_code == 422
+        assert res.get_json()["error"] == "preview_unavailable"
