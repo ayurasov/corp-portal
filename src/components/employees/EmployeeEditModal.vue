@@ -1,10 +1,12 @@
 <script setup>
 /** Создание/редактирование сотрудника (org.manage): поля карточки + фото. */
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
 import ModalBase from '../common/ModalBase.vue'
+import UserMultiSelect from '../common/UserMultiSelect.vue'
 import { repo } from '../../repositories'
+import { usePortalStore } from '../../stores/portalStore'
 import { useToastStore } from '../../stores/toastStore'
 
 const props = defineProps({
@@ -12,15 +14,18 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'saved'])
 const toast = useToastStore()
+const portal = usePortalStore()
 
 const form = ref({})
 const photoFile = ref(null)
 const saving = ref(false)
+const managerIds = ref([])
 
 function blank() {
   return {
     fullName: '', department: '', position: '', email: '', phone: '', phoneExt: '',
     telegram: '', birthDate: '', workMode: '', location: '', isActive: true,
+    managerId: null,
   }
 }
 
@@ -33,10 +38,22 @@ watch(() => props.employee, (value) => {
         telegram: value.telegram || '',
         birthDate: value.birthDate || '', workMode: value.workMode || '',
         location: value.location || '', isActive: value.isActive !== false,
+        managerId: value.managerId ?? null,
       }
     : blank()
+  managerIds.value = value?.managerId ? [String(value.managerId)] : []
   photoFile.value = null
 }, { immediate: true })
+
+// справочник сотрудников — источник для выбора руководителя
+onMounted(async () => {
+  if (!portal.employeeDirectory.length) await portal.fetchEmployeeDirectory()
+})
+
+function onManagerPick(ids) {
+  managerIds.value = ids
+  form.value.managerId = ids.length ? Number(ids[ids.length - 1]) : null
+}
 
 const title = computed(() => (props.employee ? 'Редактирование сотрудника' : 'Новый сотрудник'))
 
@@ -115,6 +132,17 @@ async function save() {
           <label for="e-loc">Город</label>
           <input id="e-loc" v-model="form.location" class="input" list="e-locs" maxlength="120">
         </div>
+      </div>
+
+      <div class="field">
+        <label for="e-manager">Непосредственный руководитель</label>
+        <UserMultiSelect
+          id="e-manager"
+          :model-value="managerIds"
+          placeholder="Выберите руководителя"
+          empty-hint="Руководитель не назначен"
+          @update:model-value="onManagerPick"
+        />
       </div>
 
       <div class="field">

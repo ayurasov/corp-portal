@@ -1,24 +1,28 @@
 <script setup>
-/** Журнал аудита: кто и когда менял сущности портала. */
-import { computed, onMounted, ref } from 'vue'
+/** Журнал аудита: кто и когда менял сущности портала.
+ * Сортировка и постраничная выдача — на сервере. */
+import { onMounted, ref, watch } from 'vue'
 
-import AppIcon from '../common/AppIcon.vue'
 import SortTh from '../common/SortTh.vue'
-import { useTableSort } from '../../utils/tableSort'
+import TablePagination from '../common/TablePagination.vue'
 import EmptyState from '../common/EmptyState.vue'
 import { repo } from '../../repositories'
+import { useRegistryTable } from '../../composables/useRegistryTable'
+import { formatDateTime } from '../../utils/formatters'
 
-const events = ref([])
-
-// сортировка по клику на заголовок
-const { sortBy, sortDir, toggle, apply } = useTableSort('ts', 'desc')
-const sortedEvents = computed(() => apply(events.value, {
-  ts: (e) => e.ts || e.createdAt,
-  action: (e) => e.action,
-  who: (e) => e.who || e.userLogin,
-  object: (e) => e.object,
-}))
 const action = ref('')
+
+const table = useRegistryTable({
+  fetcher: (state) => repo.auditEvents({ action: action.value || undefined, ...state }),
+  sortKey: 'ts',
+  sortDir: 'desc',
+  buildParams: (state) => state,
+})
+
+watch(action, () => {
+  table.page = 1
+  table.load()
+})
 
 const ACTION_LABELS = {
   'auth.login': 'Вход',
@@ -35,15 +39,8 @@ const ACTION_LABELS = {
   'documents.deleted': 'Документ удалён',
 }
 
-async function load() {
-  const data = await repo.auditEvents({ action: action.value || undefined, limit: 200 })
-  events.value = data.items
-}
-onMounted(load)
+onMounted(() => table.load())
 
-function fmt(iso) {
-  return new Date(iso).toLocaleString('ru-RU')
-}
 function label(a) {
   return ACTION_LABELS[a] || a
 }
@@ -51,7 +48,7 @@ function label(a) {
 
 <template>
   <div class="toolbar">
-    <select v-model="action" class="select" @change="load">
+    <select v-model="action" class="select">
       <option value="">Все действия</option>
       <optgroup label="Аутентификация">
         <option value="auth">Вход и пароли</option>
@@ -65,24 +62,24 @@ function label(a) {
         <option value="settings">Настройки</option>
       </optgroup>
     </select>
-    <span class="muted" style="font-size: 12.5px">{{ events.length }} событий</span>
+    <span class="muted" style="font-size: 12.5px">событий: {{ table.total }}</span>
   </div>
 
-  <div class="card" style="overflow-x: auto">
-    <EmptyState v-if="!events.length" icon="history" title="Событий пока нет" />
+  <div class="card" style="padding: 0; overflow-x: auto">
+    <EmptyState v-if="table.isEmpty" icon="history" title="Событий пока нет" />
     <table v-else class="grid">
       <thead>
         <tr>
-          <SortTh label="Время" :active="sortBy === 'ts'" :dir="sortDir" @sort="toggle('ts')" />
-          <SortTh label="Действие" :active="sortBy === 'action'" :dir="sortDir" @sort="toggle('action')" />
-          <SortTh label="Кто" :active="sortBy === 'who'" :dir="sortDir" @sort="toggle('who')" />
-          <SortTh label="Объект" :active="sortBy === 'object'" :dir="sortDir" @sort="toggle('object')" />
+          <SortTh label="Время" :active="table.sortBy === 'ts'" :dir="table.sortDir" @sort="table.toggleSort('ts')" />
+          <SortTh label="Действие" :active="table.sortBy === 'action'" :dir="table.sortDir" @sort="table.toggleSort('action')" />
+          <SortTh label="Кто" :active="table.sortBy === 'who'" :dir="table.sortDir" @sort="table.toggleSort('who')" />
+          <SortTh label="Объект" :active="table.sortBy === 'object'" :dir="table.sortDir" @sort="table.toggleSort('object')" />
           <th>Детали</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="e in sortedEvents" :key="e.id">
-          <td class="muted" style="white-space: nowrap">{{ fmt(e.at) }}</td>
+        <tr v-for="e in table.items" :key="e.id">
+          <td class="muted" style="white-space: nowrap">{{ formatDateTime(e.at) }}</td>
           <td><span class="tag">{{ label(e.action) }}</span></td>
           <td style="font-weight: 600">{{ e.actorLogin || '—' }}</td>
           <td class="muted">{{ e.entity }}<template v-if="e.entityId"> #{{ e.entityId }}</template></td>
@@ -93,4 +90,17 @@ function label(a) {
       </tbody>
     </table>
   </div>
+
+  <TablePagination
+    :total="table.total"
+    :page="table.page"
+    :pages="table.pages"
+    :from="table.from"
+    :to="table.to"
+    :per-page="table.perPage"
+    :loading="table.loading"
+    label="Событий"
+    @page="table.setPage"
+    @per-page="table.setPerPage"
+  />
 </template>

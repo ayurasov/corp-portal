@@ -19,7 +19,7 @@ const repositories = computed(() => products.value.filter((p) => p.kind === 'rep
 
 onMounted(async () => {
   portal.fetchAnnouncements()
-  if (!portal.employees.length) portal.fetchEmployees()
+  if (!portal.employeeDirectory.length) portal.fetchEmployeeDirectory()
   try {
     const data = await repo.products()
     products.value = data.items.filter((p) => p.showOnHome)
@@ -35,7 +35,7 @@ function formatDate(iso) {
 const birthdays = computed(() => {
   const today = new Date()
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
-  return portal.employees
+  return portal.employeeDirectory
     .filter((e) => e.birthDate)
     .map((e) => {
       const born = new Date(e.birthDate)
@@ -142,7 +142,7 @@ const quickLinks = [
         <div class="birthday-row">
           <div class="avatar avatar-sm" :style="{ background: getAvatarColor('users') }"><AppIcon name="users" :size="14" /></div>
           <div>Сотрудников</div>
-          <div class="birthday-date birthday-when">{{ portal.employees.length }}</div>
+          <div class="birthday-date birthday-when">{{ portal.employeeDirectory.length }}</div>
         </div>
         <div class="birthday-row">
           <div class="avatar avatar-sm" :style="{ background: getAvatarColor('building') }"><AppIcon name="building" :size="14" /></div>

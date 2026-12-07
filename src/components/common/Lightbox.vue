@@ -7,7 +7,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 
 import AppIcon from './AppIcon.vue'
 
-const props = defineProps({
+defineProps({
   src: { type: String, required: true },
   title: { type: String, default: '' },
   downloadName: { type: String, default: '' },

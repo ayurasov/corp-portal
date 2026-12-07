@@ -1,40 +1,40 @@
 <script setup>
-/** Карточка положения: метаданные реестра + прикреплённые файлы документов. */
-import { computed, onMounted, ref } from 'vue'
+/** Карточка положения: метаданные реестра + прикреплённые файлы документов.
+ * Загружается по id — карточка открывается из любого раздела,
+ * в том числе с другой страницы реестра. */
+import { computed, ref, watch } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
+import AttachmentGallery from '../common/AttachmentGallery.vue'
 import EmptyState from '../common/EmptyState.vue'
 import FilePreviewModal from '../common/FilePreviewModal.vue'
 import ModalBase from '../common/ModalBase.vue'
 import StatusBadge from '../StatusBadge.vue'
-import { usePortalStore } from '../../stores/portalStore'
+import { repo } from '../../repositories'
 import { useUiStore } from '../../stores/uiStore'
+import { formatSize } from '../../utils/formatters'
 
 const props = defineProps({
   policyId: { type: Number, required: true },
 })
 
-const portal = usePortalStore()
 const ui = useUiStore()
 
-const policy = computed(() => portal.policies.find((p) => p.id === props.policyId))
+const policy = ref(null)
 const files = ref([])
 const previewFile = ref(null)
 
-onMounted(async () => {
-  const { repo } = await import('../../repositories')
+watch(() => props.policyId, async (id) => {
+  policy.value = null
+  files.value = []
   try {
-    const data = await repo.documents({ policyId: props.policyId })
+    policy.value = await repo.policy(id)
+    const data = await repo.documents({ policyId: id, perPage: 200 })
     files.value = data.items
   } catch {
     files.value = []
   }
-})
-
-function fmtSize(bytes) {
-  if (bytes > 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' МБ'
-  return Math.round(bytes / 1024) + ' КБ'
-}
+}, { immediate: true })
 
 const PREVIEW_IMAGE = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp']
 const PREVIEW_OFFICE = ['doc', 'docx', 'rtf', 'odt', 'xls', 'xlsx', 'ods', 'csv',
@@ -45,6 +45,24 @@ function canPreview(f) {
   return f.mimeType === 'application/pdf' || PREVIEW_IMAGE.includes(f.mimeType)
     || PREVIEW_OFFICE.includes((f.fileName || '').split('.').pop().toLowerCase())
 }
+
+/**
+ * Файлы для галереи: изображения и видео идут плиткой с полноэкранным
+ * просмотром, остальные (pdf, офисные документы) — отдельным списком.
+ */
+const galleryItems = computed(() => files.value.map((f) => ({
+  id: f.id,
+  name: f.title || f.fileName,
+  size: f.size,
+  mimeType: f.mimeType,
+  contentUrl: f.contentUrl,
+  fileName: f.fileName,
+  canDelete: false,
+})))
+
+const galleryMedia = computed(() => galleryItems.value.filter((f) =>
+  f.mimeType?.startsWith('image/') || f.mimeType?.startsWith('video/')))
+const galleryDocs = computed(() => galleryItems.value.filter((f) => !galleryMedia.value.includes(f)))
 </script>
 
 <template>
@@ -86,14 +104,21 @@ function canPreview(f) {
 
       <h4 style="margin: 0 0 8px; font-size: 14px">Файлы</h4>
       <EmptyState v-if="!files.length" icon="file" title="Файлы не прикреплены" hint="Загрузить файл можно в разделе «Документы»" />
-      <div v-else class="card" style="padding: 0">
+      <template v-else>
+      <AttachmentGallery
+        v-if="galleryMedia.length"
+        :items="galleryMedia"
+        :deletable="false"
+        delete-message="будет удалён из библиотеки документов."
+      />
+      <div v-if="galleryDocs.length" class="card" style="padding: 0">
         <table class="grid">
           <tbody>
-            <tr v-for="f in files" :key="f.id">
+            <tr v-for="f in galleryDocs" :key="f.id">
               <td style="width: 40px"><AppIcon name="file" :size="16" style="color: var(--color-primary)" /></td>
               <td>
                 <div style="font-weight: 600">{{ f.title }}</div>
-                <div class="muted" style="font-size: 12px">{{ f.fileName }} · {{ fmtSize(f.size) }}</div>
+                <div class="muted" style="font-size: 12px">{{ f.fileName }} · {{ formatSize(f.size) }}</div>
               </td>
               <td style="width: 140px; text-align: right; white-space: nowrap">
                 <button v-if="canPreview(f)" class="btn btn-sm" type="button" title="Предпросмотр" @click="previewFile = f">
@@ -107,6 +132,7 @@ function canPreview(f) {
           </tbody>
         </table>
       </div>
+      </template>
     </template>
   </ModalBase>
 

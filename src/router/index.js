@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
+import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 
 const routes = [
@@ -98,7 +99,6 @@ let setupState = null
 async function loadSetupState() {
   if (setupState === null) {
     try {
-      const { repo } = await import('../repositories')
       setupState = await repo.setupStatus()
     } catch {
       setupState = { configured: true } // портал недоступен — обычный порядок входа

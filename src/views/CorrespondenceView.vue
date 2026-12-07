@@ -1,18 +1,24 @@
 <script setup>
-/** Журнал корреспонденции: входящая/исходящая, регистрация, поиск. */
+/** Журнал корреспонденции: входящая/исходящая, регистрация, поиск.
+ * Сортировка и постраничная выдача — на сервере. */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import ContextMenu from '../components/common/ContextMenu.vue'
+import CorrespondenceEditModal from '../components/correspondence/CorrespondenceEditModal.vue'
+import IdentifierChip from '../components/common/IdentifierChip.vue'
 import FilePreviewModal from '../components/common/FilePreviewModal.vue'
 import SortTh from '../components/common/SortTh.vue'
-import { useTableSort } from '../utils/tableSort'
+import TablePagination from '../components/common/TablePagination.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import ModalBase from '../components/common/ModalBase.vue'
 import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { useToastStore } from '../stores/toastStore'
+import { useRegistryTable } from '../composables/useRegistryTable'
+import { formatDate as fmtDate } from '../utils/formatters'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -21,31 +27,44 @@ const toast = useToastStore()
 // Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=&direction=)
 const direction = ref(route.query.direction === 'outgoing' ? 'outgoing' : 'incoming')
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
-const records = ref([])
 const regOpen = ref(false)
 const detail = ref(null)
 const deleteTarget = ref(null)
+const editTarget = ref(null)
+const menu = ref(null)   // контекстное меню строки: {x, y, record}
 const saving = ref(false)
 const form = ref({})
+
+// Журнал: сортировка и постраничная выдача выполняются на сервере
+const table = useRegistryTable({
+  fetcher: (state) => repo.correspondence({
+    direction: direction.value,
+    q: q.value || undefined,
+    ...state,
+  }),
+  sortKey: 'regDate',
+  sortDir: 'desc',
+  buildParams: (state) => state,
+})
+
+const records = computed(() => table.items)
 
 watch(() => route.query.q, (value) => {
   if (typeof value === 'string') {
     q.value = value
-    load()
+    table.page = 1
+    table.load()
   }
 })
 
-const DIRECTION_LABELS = { incoming: 'Входящая', outgoing: 'Исходящая' }
-
-// сортировка журнала по клику на заголовок
-const { sortBy, sortDir, toggle, apply } = useTableSort('regDate', 'desc')
-const tableRows = computed(() => apply(records.value, {
-  regNumber: (r) => r.regNumber,
-  regDate: (r) => r.regDate,
-  correspondent: (r) => r.correspondent,
-  subject: (r) => r.subject,
-  executor: (r) => r.executor,
-}))
+watch(direction, () => {
+  table.page = 1
+  table.load()
+})
+watch(q, () => {
+  table.page = 1
+  table.load()
+})
 
 // Вложения записи: сканы писем — загрузка (correspondence.manage), просмотр всем
 const attachmentPreview = ref(null) // { fileName, mimeType, contentUrl }
@@ -71,7 +90,7 @@ async function uploadAttachment(event) {
     const fd = new FormData()
     fd.append('file', file)
     await http.postForm(`/correspondence/${detail.value.id}/attachments`, fd)
-    await load()
+    await table.reload()
     const fresh = records.value.find((r) => r.id === detail.value.id)
     if (fresh) detail.value = fresh
     toast.push('Вложение загружено')
@@ -85,7 +104,7 @@ async function uploadAttachment(event) {
 async function removeAttachment(a) {
   try {
     await repo.deleteCorrespondenceAttachment(a.id)
-    await load()
+    await table.reload()
     const fresh = records.value.find((r) => r.id === detail.value.id)
     if (fresh) detail.value = fresh
     toast.push('Вложение удалено')
@@ -94,33 +113,34 @@ async function removeAttachment(a) {
   }
 }
 
-// Фаза 12: keyset-пагинация — страница 50 записей, продолжение по подписанному курсору
-const hasMore = ref(false)
-const nextCursor = ref(null)
-
-async function load() {
-  const data = await repo.correspondence({
-    direction: direction.value,
-    q: q.value || undefined,
-    pageSize: 50,
-  })
-  records.value = data.items
-  hasMore.value = Boolean(data.hasMore)
-  nextCursor.value = data.nextCursor || null
+/**
+ * Контекстное меню строки: правая кнопка мыши (на телефоне — долгое нажатие).
+ * Пункты зависят от прав: редактирование и удаление — только администратору.
+ */
+function openMenu(event, record) {
+  event.preventDefault()
+  menu.value = { x: event.clientX, y: event.clientY, record }
 }
 
-async function loadMore() {
-  const data = await repo.correspondence({
-    direction: direction.value,
-    q: q.value || undefined,
-    pageSize: 50,
-    cursor: nextCursor.value || undefined,
-  })
-  records.value = records.value.concat(data.items)
-  hasMore.value = Boolean(data.hasMore)
-  nextCursor.value = data.nextCursor || null
+const menuItems = computed(() => {
+  const canManage = auth.can('correspondence.manage')
+  return [
+    { id: 'open', label: 'Открыть карточку', icon: 'search' },
+    ...(canManage ? [{ id: 'edit', label: 'Изменить', icon: 'edit' }] : []),
+    ...(canManage ? [{ id: 'delete', label: 'Удалить', icon: 'trash', danger: true }] : []),
+  ]
+})
+
+function onMenuSelect(id) {
+  const record = menu.value?.record
+  menu.value = null
+  if (!record) return
+  if (id === 'open') detail.value = record
+  else if (id === 'edit') editTarget.value = record
+  else if (id === 'delete') deleteTarget.value = record
 }
-onMounted(load)
+
+onMounted(() => table.load())
 
 async function openRegister() {
   form.value = {
@@ -149,7 +169,7 @@ async function save() {
   try {
     await repo.createCorrespondence(form.value)
     regOpen.value = false
-    await load()
+    await table.reload()
     toast.push('Письмо зарегистрировано')
   } catch (e) {
     toast.push(e.payload?.message || 'Не удалось зарегистрировать', 'error')
@@ -163,15 +183,11 @@ async function confirmDelete() {
   deleteTarget.value = null
   try {
     await repo.deleteCorrespondence(id)
-    await load()
+    await table.reload()
     toast.push('Запись удалена')
   } catch (e) {
     toast.push(e.payload?.message || 'Не удалось удалить', 'error')
   }
-}
-
-function fmtDate(iso) {
-  return new Date(iso).toLocaleDateString('ru-RU')
 }
 </script>
 
@@ -179,7 +195,7 @@ function fmtDate(iso) {
   <div class="view-header">
     <div>
       <h2>Корреспонденция</h2>
-      <div class="view-subtitle">Журнал регистрации писем: {{ records.length }} записей</div>
+      <div class="view-subtitle">Журнал регистрации писем: {{ table.total }} записей</div>
     </div>
     <div style="display: flex; gap: 8px">
       <a class="btn" :href="`/api/correspondence/export?direction=${direction}`" download style="text-decoration: none">
@@ -193,34 +209,34 @@ function fmtDate(iso) {
 
   <div class="toolbar">
     <div class="view-toggle">
-      <button :class="{ active: direction === 'incoming' }" type="button" @click="direction = 'incoming'; load()">
+      <button :class="{ active: direction === 'incoming' }" type="button" @click="direction = 'incoming'">
         <AppIcon name="download" :size="14" /> Входящая
       </button>
-      <button :class="{ active: direction === 'outgoing' }" type="button" @click="direction = 'outgoing'; load()">
+      <button :class="{ active: direction === 'outgoing' }" type="button" @click="direction = 'outgoing'">
         <AppIcon name="send" :size="14" /> Исходящая
       </button>
     </div>
     <div style="position: relative">
       <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
-      <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" placeholder="Корреспондент, тема, №…" @input="load">
+      <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" placeholder="Корреспондент, тема, №…">
     </div>
   </div>
 
-  <div class="card" style="overflow-x: auto">
-    <EmptyState v-if="!records.length" icon="send" title="Записей нет" hint="Зарегистрируйте письмо или измените фильтр" />
+  <div class="card" style="padding: 0; overflow-x: auto">
+    <EmptyState v-if="table.isEmpty" icon="send" title="Записей нет" hint="Зарегистрируйте письмо или измените фильтр" />
     <table v-else class="grid">
       <thead>
         <tr>
-          <SortTh label="Рег. №" :active="sortBy === 'regNumber'" :dir="sortDir" @sort="toggle('regNumber')" />
-          <SortTh label="Дата" :active="sortBy === 'regDate'" :dir="sortDir" @sort="toggle('regDate')" />
-          <SortTh label="Корреспондент" :active="sortBy === 'correspondent'" :dir="sortDir" @sort="toggle('correspondent')" />
-          <SortTh label="Тема / содержание" :active="sortBy === 'subject'" :dir="sortDir" @sort="toggle('subject')" />
-          <SortTh label="Исполнитель" :active="sortBy === 'executor'" :dir="sortDir" @sort="toggle('executor')" />
+          <SortTh label="Рег. №" :active="table.sortBy === 'regNumber'" :dir="table.sortDir" @sort="table.toggleSort('regNumber')" />
+          <SortTh label="Дата" :active="table.sortBy === 'regDate'" :dir="table.sortDir" @sort="table.toggleSort('regDate')" />
+          <SortTh label="Корреспондент" :active="table.sortBy === 'correspondent'" :dir="table.sortDir" @sort="table.toggleSort('correspondent')" />
+          <SortTh label="Тема / содержание" :active="table.sortBy === 'subject'" :dir="table.sortDir" @sort="table.toggleSort('subject')" />
+          <SortTh label="Исполнитель" :active="table.sortBy === 'executor'" :dir="table.sortDir" @sort="table.toggleSort('executor')" />
           <th style="width: 44px"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="r in tableRows" :key="r.id" class="row-click" @click="detail = r">
+        <tr v-for="r in records" :key="r.id" class="row-click" @click="detail = r" @contextmenu="openMenu($event, r)">
           <td style="font-weight: 600; white-space: nowrap">{{ r.regNumber }}</td>
           <td class="muted" style="white-space: nowrap">{{ fmtDate(r.regDate) }}</td>
           <td>
@@ -233,6 +249,9 @@ function fmtDate(iso) {
           </td>
           <td class="muted">{{ r.executor || '—' }}</td>
           <td>
+            <button v-if="auth.can('correspondence.manage')" class="btn btn-sm" type="button" title="Изменить" @click.stop="editTarget = r">
+              <AppIcon name="edit" :size="13" />
+            </button>
             <button v-if="auth.can('correspondence.manage')" class="btn btn-sm btn-danger" type="button" title="Удалить" @click.stop="deleteTarget = r">
               <AppIcon name="trash" :size="13" />
             </button>
@@ -240,18 +259,32 @@ function fmtDate(iso) {
         </tr>
       </tbody>
     </table>
-    <div v-if="hasMore" style="display: flex; justify-content: center; margin-top: 14px">
-      <button class="btn btn-ghost" type="button" @click="loadMore">
-        <AppIcon name="history" :size="14" /> Показать ещё
-      </button>
-    </div>
   </div>
+
+  <TablePagination
+    :total="table.total"
+    :page="table.page"
+    :pages="table.pages"
+    :from="table.from"
+    :to="table.to"
+    :per-page="table.perPage"
+    :loading="table.loading"
+    label="Записей"
+    @page="table.setPage"
+    @per-page="table.setPerPage"
+  />
 
   <ModalBase v-if="detail" :title="`Запись № ${detail.regNumber}`" wide @close="detail = null">
     <div class="info-grid">
       <div class="info-item">
         <AppIcon class="info-icon" name="calendar" :size="16" />
         <div><div class="info-label">Дата регистрации</div><div class="info-value">{{ fmtDate(detail.regDate) }}</div></div>
+      </div>
+      <div class="info-item">
+        <AppIcon class="info-icon" name="clipboard" :size="16" />
+        <div><div class="info-label">Идентификатор записи</div><div class="info-value">
+          <IdentifierChip :id="String(detail.id)" label="Запись" />
+        </div></div>
       </div>
       <div class="info-item">
         <AppIcon class="info-icon" name="building" :size="16" />
@@ -311,6 +344,23 @@ function fmtDate(iso) {
   </ModalBase>
 
   <FilePreviewModal v-if="attachmentPreview" :file="attachmentPreview" @close="attachmentPreview = null" />
+
+  <ContextMenu
+    v-if="menu"
+    :x="menu.x"
+    :y="menu.y"
+    :items="menuItems"
+    label="Действия с записью"
+    @select="onMenuSelect"
+    @close="menu = null"
+  />
+
+  <CorrespondenceEditModal
+    v-if="editTarget"
+    :record="editTarget"
+    @close="editTarget = null"
+    @saved="table.reload()"
+  />
 
   <ModalBase v-if="regOpen" title="Регистрация письма" wide @close="regOpen = false">
     <form @submit.prevent="save">

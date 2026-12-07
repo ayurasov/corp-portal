@@ -17,6 +17,22 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rollupOptions: {
+      output: {
+        // Ручное разбиение на чанки: ECharts (~1 МБ) тянет за собой весь
+        // дашборд, из-за чего его чанк превышал 1 МБ и предупреждение
+        // сборки не помогало. Выносим тяжёлые библиотеки отдельно —
+        // они грузятся только на разделах, которым нужны.
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (id.includes('echarts') || id.includes('zrender')) return 'vendor-echarts'
+          if (id.includes('vue') || id.includes('pinia')) return 'vendor-vue'
+          if (id.includes('marked') || id.includes('dompurify')) return 'vendor-markdown'
+          return 'vendor'
+        },
+      },
+    },
+    chunkSizeWarningLimit: 700,
   },
   test: {
     environment: 'node',

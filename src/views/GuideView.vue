@@ -1,280 +1,217 @@
 <script setup>
-/** Онлайн-руководство пользователя (подход todo-planner): разделы слева,
- * статья справа; markdown-рендер (заголовки, ссылки, скриншоты реальных
- * страниц). Внутренние ссылки ведут в разделы портала и между статьями —
- * без перезагрузки (перехват кликов по data-spa-link). */
-import { computed, ref } from 'vue'
+/** Онлайн-руководство пользователя: та же статья, что в PDF и DOCX
+ * (docs/manuals/guide.md), с поиском по разделам, оглавлением и переходом
+ * по якорям. Внутренние ссылки ведут в разделы портала без перезагрузки
+ * (перехват кликов по data-spa-link), рисунок открывается на весь экран. */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import Lightbox from '../components/common/Lightbox.vue'
-import { renderRichText } from '../utils/richText'
+import { guide } from '../docs/guide'
+import { guideDocxName, guideDocxUrl, guidePdfName, guidePdfUrl } from '../docs/guidePdf'
 
 const route = useRoute()
 const router = useRouter()
-const active = ref(typeof route.query.section === 'string' ? route.query.section : 'start')
-
-const SECTIONS = [
-  { id: 'start', title: 'Начало работы', icon: 'home' },
-  { id: 'search', title: 'Поиск по порталу', icon: 'search' },
-  { id: 'employees', title: 'Сотрудники', icon: 'users' },
-  { id: 'structure', title: 'Структура компании', icon: 'building' },
-  { id: 'documents', title: 'Документы и положения', icon: 'folder' },
-  { id: 'correspondence', title: 'Корреспонденция', icon: 'send' },
-  { id: 'calendar', title: 'Календарь', icon: 'calendar' },
-  { id: 'analytics', title: 'Аналитика', icon: 'grid' },
-  { id: 'rights', title: 'Права и роли', icon: 'shield' },
-  { id: 'products', title: 'Продукты линейки и вход', icon: 'layers' },
-]
-
-const CONTENT = {
-  start: {
-    title: 'Начало работы',
-    body: `Портал открывается в браузере. Вход — по учётной записи домена
-(логин и пароль как на рабочем компьютере) или локальной учётной записи портала.
-
-## Что есть на портале
-
-- **Сотрудники** — [каталог](/guide?section=employees) с фото, контактами и карточками;
-- **Структура** — [дерево служб и отделов](/guide?section=structure);
-- **Извещения** — новости для всего коллектива;
-- **Документы** и **Внутренняя политика** — [библиотека файлов и реестр положений](/guide?section=documents);
-- **Обязанности** — кто за что отвечает;
-- **Корреспонденция** — [журнал входящих и исходящих писем](/guide?section=correspondence) со сканами;
-- **Календарь** — события, праздники и отпуска;
-- **Аналитика** — сводка по людям, документам и корреспонденции.
-
-![Главная страница портала](/guide/home.png)
-
-## Навигация
-
-Разделы — в меню слева; на телефоне меню открывается кнопкой в шапке.
-Внизу меню — кнопка **«Что нового»**: история изменений портала релиз за
-релизом; метка «новое» появляется, пока вы не откроете свежую версию.
-
-Тёмная тема переключается кнопкой в шапке и запоминается.
-
-Любое модальное окно разворачивается на весь экран кнопкой в его шапке
-(или клавишей **F**) и закрывается по **Esc** или клику по фону.`,
-  },
-  search: {
-    title: 'Поиск по порталу',
-    body: `Строка поиска в шапке ищет сразу по всему порталу:
-
-- сотрудников — по ФИО, почте, телефону, должности и подразделению;
-- положения и их файлы;
-- обязанности;
-- извещения;
-- корреспонденцию — корреспондент, тема, рег. номер;
-- события календаря.
-
-Начните печатать (от двух символов) — под строкой появятся группы результатов.
-Клик по сотруднику открывает карточку, по положению или обязанности —
-раздел с уже применённым фильтром, по файлу — предпросмотр или скачивание.
-
-![Глобальный поиск](/guide/search.png)`,
-  },
-  employees: {
-    title: 'Сотрудники',
-    body: `Каталог показывает всех активных сотрудников.
-
-## Фильтры и группировка
-
-Поиск, подразделения (можно несколько), город и формат работы
-(Офис / Гибрид / Удалённо). Переключатель **«По службам»** группирует карточки
-по подразделениям — группы сворачиваются кликом по заголовку, состояние
-запоминается.
-
-**Виды:** карточки или таблица. В таблице заголовки колонок сортируют список
-по клику (повторный клик — обратный порядок).
-
-![Каталог сотрудников с группировкой по службам](/guide/employees.png)
-
-## Карточка сотрудника
-
-Клик по строке или карточке открывает карточку: большое фото (нажмите —
-откроется на весь экран), контакты, должность, подразделение, дата рождения,
-режим работы.
-
-## Управление каталогом
-
-**Для администраторов** (право «Структура компании»): кнопка «Добавить»,
-карандаш на карточке, скрытие сотрудника из каталога (луна/солнце) и удаление.
-Скрытые показываются с тумблером «Скрытые». Сотруднику без карточки,
-привязанному к учётной записи, удаление запрещено.`,
-  },
-  structure: {
-    title: 'Структура компании',
-    body: `Раздел показывает дерево служб и отделов. У каждого узла — счётчик
-сотрудников: прямых и вместе с вложенными отделами.
-
-- клик по подразделению открывает его сотрудников в каталоге;
-- узлы с отделами сворачиваются, состояние запоминается;
-- вложенность задаёт администратор в «Администрирование → Структура»
-(поле «Входит в»); приложение не даст зациклить структуру.
-
-![Дерево структуры компании](/guide/structure.png)`,
-  },
-  documents: {
-    title: 'Документы и положения',
-    body: `**Библиотека документов** — файлы портала, сгруппированные по категориям.
-Кнопка **«Открыть»** показывает предпросмотр прямо в окне: pdf, картинки
-и офисные файлы (Word, Excel, PowerPoint) — сервер сам конвертирует их в PDF.
-
-![Предпросмотр документа](/guide/documents.png)
-
-## Внутренняя политика
-
-Реестр положений: номер, тип, статус, ответственный, версия. Клик по строке —
-карточка положения с файлами (предпросмотр и скачивание). Статусы:
-«ДЕЙСТВУЕТ / НЕ ДЕЙСТВУЕТ» и этап утверждения.
-
-Файлы положений могут быть видны не всем: администратор задаёт фокус-группы
-(«Вся компания» или конкретные подразделения) — сотрудники видят файлы
-своих групп и общие.
-
-Загрузка документов — право «Документы»; выгрузка реестра — кнопка CSV
-(открывается в Excel).`,
-  },
-  correspondence: {
-    title: 'Корреспонденция',
-    body: `Журнал входящих и исходящих писем. Переключение направления — вкладками
-«Входящая / Исходящая».
-
-## Карточка записи
-
-Клик по строке — реквизиты письма (рег. номер и дата, корреспондент, тема,
-исх. номер, исполнитель) и **вложения-сканы**: предпросмотр pdf, картинок
-и офисных файлов, скачивание.
-
-![Карточка записи корреспонденции со сканом](/guide/correspondence.png)
-
-## Регистрация письма
-
-Право «Корреспонденция»: кнопка «Зарегистрировать» — номер предлагается
-автоматически. Скан прикрепляется в карточке записи — кнопка «Прикрепить скан».
-
-Список сортируется кликом по заголовкам колонок; длинный журнал листается
-кнопкой «Показать ещё». Выгрузка журнала — CSV.`,
-  },
-  calendar: {
-    title: 'Календарь',
-    body: `Сетка месяца: события (собрания), праздники и отпуска сотрудников.
-Клик по дню — создать событие (название, описание), клик по событию —
-подробнее или удалить.
-
-Отпуска попадают в календарь автоматически из планировщика отпусков линейки —
-руками их создавать не нужно.
-
-![Календарь на месяц](/guide/calendar.png)`,
-  },
-  analytics: {
-    title: 'Аналитика',
-    body: `Сводка для руководителя одним экраном:
-
-- KPI: сотрудники, отпуска на 30 дней, действующие положения, извещения;
-- сотрудники по службам (полосы);
-- формат работы: Офис / Гибрид / Удалённо (кольцевая);
-- корреспонденция за 12 месяцев (входящая и исходящая);
-- география по городам.
-
-Кнопка **CSV** выгружает всю сводку книгой для Excel.
-
-![Экран аналитики](/guide/analytics.png)`,
-  },
-  rights: {
-    title: 'Права и роли',
-    body: `**Роли:** администратор (все права) и пользователь.
-
-**Полномочия** выдаются администратором отдельно
-(Администрирование → Пользователи):
-
-- Структура компании — сотрудники и подразделения: создание, изменение, скрытие;
-- Пользователи — учётные записи и права;
-- Настройки — название организации, модули, лимиты;
-- Извещения — редактирование новостей;
-- Документы — загрузка и удаление файлов;
-- Корреспонденция — регистрация писем и вложения;
-- Интеграции — ключи продуктов линейки.
-
-Все действия администраторов попадают в журнал аудита.`,
-  },
-  products: {
-    title: 'Продукты линейки и вход',
-    body: `**Продукты линейки** — раздел и блок на главной: «По Делу» (задачи),
-планировщик отпусков и другие продукты компании.
-
-У продуктов с меткой **SSO** вход без пароля: портал передаёт одноразовый
-ключ, продукт узнаёт вас и открывает сессию. Ключ действует 60 секунд
-и используется один раз.
-
-**Репозитории и сервисы** (например, Gitea) показываются отдельной группой —
-это средства разработки, вход в них обычный.
-
-Управляет реестром продуктов администратор (право «Интеграции»).`,
-  },
-}
-
-const article = computed(() => CONTENT[active.value] || CONTENT.start)
-const articleHtml = computed(() => renderRichText(article.value.body))
-
-function selectSection(id) {
-  active.value = id
-  router.replace({ query: { ...route.query, section: id } })
-}
-
-// внутренние ссылки из статьи — переходы без перезагрузки страницы;
-// клик по скриншоту — полноэкранный просмотр
+const doc = guide()
+const articleEl = ref(null)
+const query = ref('')
+const activeId = ref(doc.headings[0]?.id || '')
 const zoomedShot = ref(null)
+// Текст каждого раздела — для поиска не только по заголовкам
+const sectionText = ref({})
 
+// Ключи разделов старой ссылки ?section=… — на заголовки статьи
+const SECTION_TITLES = {
+  start: 'Начало работы',
+  search: 'Поиск по порталу',
+  employees: 'Сотрудники',
+  structure: 'Структура компании',
+  announcements: 'Извещения',
+  documents: 'Документы и положения',
+  correspondence: 'Корреспонденция',
+  calendar: 'Календарь',
+  analytics: 'Аналитика',
+  duties: 'Обязанности',
+  rights: 'Права и роли',
+  products: 'Продукты линейки и вход',
+  administration: 'Администрирование',
+}
+
+const tocHeadings = computed(() => doc.headings.filter((heading) => heading.level <= 2))
+const tocItems = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  if (!needle) return tocHeadings.value
+  return doc.headings
+    .filter((heading) => heading.level <= 3 && (
+      heading.text.toLowerCase().includes(needle) || (sectionText.value[heading.id] || '').includes(needle)
+    ))
+    .map((heading) => ({ ...heading, match: heading.text.toLowerCase().includes(needle) }))
+})
+const subtitle = computed(() => [doc.meta.subtitle, doc.meta.date].filter(Boolean).join(' · '))
+
+function headingElements() {
+  return [...(articleEl.value?.querySelectorAll('h1, h2, h3') || [])]
+}
+
+function collectSectionText() {
+  const texts = {}
+  for (const heading of headingElements()) {
+    let text = ''
+    for (let node = heading.nextElementSibling; node && !/^H[1-3]$/.test(node.tagName); node = node.nextElementSibling) text += ` ${node.textContent}`
+    texts[heading.id] = text.toLowerCase()
+  }
+  sectionText.value = texts
+}
+
+// Иллюстрации загружаются по мере прокрутки и сдвигают текст: после перехода
+// к разделу его положение поправляется при загрузке картинок.
+const PIN_MS = 4000
+let pinned = null
+
+function resolveSection(key) {
+  if (!key) return ''
+  const byId = doc.headings.find((heading) => heading.id === key)
+  if (byId) return byId.id
+  const title = SECTION_TITLES[key]
+  if (!title) return ''
+  const byTitle = doc.headings.find((heading) => heading.text === title)
+  return byTitle ? byTitle.id : ''
+}
+
+function sectionKeyFor(id) {
+  const heading = doc.headings.find((item) => item.id === id)
+  if (!heading) return ''
+  const entry = Object.entries(SECTION_TITLES).find(([, title]) => title === heading.text)
+  return entry ? entry[0] : ''
+}
+
+function go(id) {
+  const target = document.getElementById(id)
+  if (!target) return
+  target.scrollIntoView({ block: 'start' })
+  pinned = { id, until: Date.now() + PIN_MS }
+  activeId.value = id
+  const params = { ...route.query }
+  const key = sectionKeyFor(id)
+  if (key) params.section = key
+  else delete params.section
+  router.replace({ query: params, hash: `#${id}` })
+}
+
+function onImageLoad(event) {
+  if (event.target.tagName !== 'IMG' || !pinned) return
+  if (Date.now() > pinned.until) { pinned = null; return }
+  document.getElementById(pinned.id)?.scrollIntoView({ block: 'start' })
+}
+
+function unpin() { pinned = null }
+
+// Ссылки статьи: разделы портала — переход по SPA без перезагрузки;
+// ссылки на разделы руководства (?section=…) — переход к якорю;
+// рисунок — полноэкранный просмотр.
 function onArticleClick(event) {
   const link = event.target.closest('a[data-spa-link]')
   if (link) {
-    const href = link.getAttribute('href')
-    if (href && href.startsWith('/')) {
-      event.preventDefault()
-      if (href.startsWith('/guide')) {
-        const section = href.match(/section=([\w-]+)/)
-        selectSection(section ? section[1] : 'start')
-        return
-      }
-      router.push(href)
+    event.preventDefault()
+    const href = link.getAttribute('href') || ''
+    if (href.startsWith('/guide')) {
+      const match = href.match(/[?&]section=([^&#]+)/)
+      const id = resolveSection(match ? decodeURIComponent(match[1]) : '')
+      if (id) { go(id); return }
     }
+    router.push(href)
+    return
+  }
+  const anchor = event.target.closest('a[href^="#"]')
+  if (anchor) {
+    event.preventDefault()
+    go(decodeURIComponent(anchor.getAttribute('href').slice(1)))
     return
   }
   const img = event.target.closest('figure.rt-figure img')
   if (img) {
-    zoomedShot.value = { src: img.getAttribute('src'), title: img.getAttribute('alt') || 'Скриншот' }
+    const src = img.getAttribute('src') || ''
+    zoomedShot.value = {
+      src,
+      title: img.getAttribute('alt') || 'Скриншот',
+      name: src.split('/').pop() || '',
+    }
   }
 }
+
+function onKeydown(event) {
+  if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End', ' '].includes(event.key)) unpin()
+}
+
+let observer = null
+onMounted(async () => {
+  await nextTick()
+  collectSectionText()
+  const section = typeof route.query.section === 'string' ? route.query.section : ''
+  const id = resolveSection(section) || (route.hash ? decodeURIComponent(route.hash.slice(1)) : '')
+  if (id) go(id)
+  window.addEventListener('keydown', onKeydown)
+  if (typeof IntersectionObserver === 'undefined') return
+  // Текущий раздел — последний заголовок, поднявшийся в верхнюю треть экрана
+  observer = new IntersectionObserver((entries) => {
+    const visible = entries.filter((entry) => entry.isIntersecting).map((entry) => entry.target.id)
+    if (visible.length) activeId.value = visible[0]
+  }, { rootMargin: '0px 0px -70% 0px' })
+  for (const heading of headingElements()) observer.observe(heading)
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  window.removeEventListener('keydown', onKeydown)
+})
+
+const activeTocId = computed(() => {
+  // Подсвечивается раздел оглавления, в который входит текущий подраздел
+  const index = doc.headings.findIndex((heading) => heading.id === activeId.value)
+  for (let i = index; i >= 0; i--) if (doc.headings[i].level <= 2) return doc.headings[i].id
+  return ''
+})
 </script>
 
 <template>
   <div class="view-header">
     <div>
       <h2>Руководство пользователя</h2>
-      <div class="view-subtitle">Как устроен портал и где что искать</div>
+      <div v-if="subtitle" class="view-subtitle">{{ subtitle }}</div>
+    </div>
+    <div class="guide-actions">
+      <a class="btn btn-sm" :href="guidePdfUrl" target="_blank" rel="noopener"><AppIcon name="external" :size="13" />Открыть PDF</a>
+      <a class="btn btn-sm btn-primary" :href="guidePdfUrl" :download="guidePdfName"><AppIcon name="download" :size="13" />Скачать PDF</a>
+      <a class="btn btn-sm" :href="guideDocxUrl" :download="guideDocxName"><AppIcon name="download" :size="13" />Скачать DOCX</a>
     </div>
   </div>
 
   <div class="guide-layout">
     <nav class="card guide-nav" aria-label="Разделы руководства">
-      <button
-        v-for="s in SECTIONS"
-        :key="s.id"
-        class="guide-nav-item"
-        :class="{ active: active === s.id }"
-        type="button"
-        @click="selectSection(s.id)"
-      >
-        <AppIcon :name="s.icon" :size="15" />
-        {{ s.title }}
-      </button>
+      <label class="guide-search">
+        <AppIcon name="search" :size="13" />
+        <input v-model="query" type="search" placeholder="Найти в руководстве" aria-label="Найти в руководстве" />
+      </label>
+      <p v-if="query && !tocItems.length" class="guide-nav-empty">Ничего не найдено</p>
+      <ul class="guide-nav-list">
+        <li v-for="heading in tocItems" :key="heading.id">
+          <a
+            class="guide-nav-item"
+            :class="[{ active: !query && heading.id === activeTocId, match: query && heading.match }, `guide-nav-level-${heading.level}`]"
+            :href="`#${heading.id}`"
+            @click.prevent="go(heading.id)"
+          >{{ heading.text }}</a>
+        </li>
+      </ul>
     </nav>
-    <article class="card guide-article" @click="onArticleClick">
-      <h3>{{ article.title }}</h3>
-      <!-- eslint-disable-next-line vue/no-v-html — содержимое экранируется в renderRichText -->
-      <div class="guide-body" v-html="articleHtml" />
+
+    <article class="card guide-article" @wheel.passive="unpin" @touchmove.passive="unpin">
+      <select class="guide-select" :value="activeTocId" aria-label="Перейти к разделу" @change="go($event.target.value)">
+        <option v-for="heading in tocHeadings" :key="heading.id" :value="heading.id">{{ heading.level === 2 ? '— ' : '' }}{{ heading.text }}</option>
+      </select>
+      <!-- Содержимое — собственный документ портала, текст экранирован (utils/markdown) -->
+      <!-- eslint-disable-next-line vue/no-v-html -->
+      <div ref="articleEl" class="guide-body" @click="onArticleClick" @load.capture="onImageLoad" v-html="doc.html" />
     </article>
   </div>
 
@@ -282,39 +219,82 @@ function onArticleClick(event) {
     v-if="zoomedShot"
     :src="zoomedShot.src"
     :title="zoomedShot.title"
+    :download-name="zoomedShot.name"
     @close="zoomedShot = null"
   />
 </template>
 
 <style scoped>
+.guide-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.guide-actions .btn { text-decoration: none; }
+
 .guide-layout {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 260px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
-.guide-nav { padding: 6px; position: sticky; top: 12px; }
+.guide-nav { padding: 8px; position: sticky; top: 12px; max-height: calc(100vh - 120px); overflow-y: auto; }
+.guide-search {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px; margin-bottom: 8px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+}
+.guide-search input {
+  border: 0; outline: none; background: transparent; font: inherit; font-size: 12.5px;
+  width: 100%; color: var(--color-text); padding: 0;
+}
+.guide-search:focus-within { border-color: var(--color-primary); }
+.guide-nav-list { list-style: none; margin: 0; padding: 0; }
 .guide-nav-item {
-  display: flex; align-items: center; gap: 8px;
-  width: 100%; padding: 8px 10px; border: 0; background: none;
-  border-radius: var(--radius-sm); font-size: 13px; text-align: left;
-  cursor: pointer; color: var(--color-text);
+  display: block; padding: 6px 8px; border-radius: var(--radius-sm);
+  color: var(--color-text); text-decoration: none; font-size: 12.5px; line-height: 1.35;
 }
 .guide-nav-item:hover { background: #f0f2f8; }
 html[data-theme='dark'] .guide-nav-item:hover { background: #232b37; }
+.guide-nav-level-1 { font-weight: 600; margin-top: 4px; }
+.guide-nav-level-2 { padding-left: 18px; color: var(--color-text-muted); }
+.guide-nav-level-3 { padding-left: 28px; color: var(--color-text-muted); font-size: 12px; }
 .guide-nav-item.active { background: var(--color-primary); color: #fff; }
+.guide-nav-item.match { background: #eaf0ff; color: #3456c8; font-weight: 600; }
+html[data-theme='dark'] .guide-nav-item.match { background: #24304a; color: #8aa9ff; }
+.guide-nav-empty { margin: 6px 8px; font-size: 12.5px; color: var(--color-text-muted); }
 .guide-article { padding: 18px 22px; }
-.guide-article h3 { margin: 0 0 10px; font-size: 17px; }
+.guide-select { display: none; }
 
 /* отрендеренный markdown статьи */
 .guide-body { font-size: 13.5px; line-height: 1.7; }
-.guide-body :deep(h3) { font-size: 15px; margin: 20px 0 8px; }
-.guide-body :deep(h4) { font-size: 13.5px; margin: 16px 0 6px; }
+.guide-body :deep(h1) {
+  font-size: 19px; margin: 28px 0 10px; padding-top: 18px;
+  border-top: 1px solid var(--color-border); scroll-margin-top: 12px;
+}
+.guide-body :deep(h1:first-child) { border-top: 0; padding-top: 0; margin-top: 0; }
+.guide-body :deep(h2) { font-size: 16px; margin: 20px 0 8px; scroll-margin-top: 12px; }
+.guide-body :deep(h3) { font-size: 14px; margin: 16px 0 6px; scroll-margin-top: 12px; }
+.guide-body :deep(h4) { font-size: 13.5px; margin: 16px 0 6px; scroll-margin-top: 12px; }
 .guide-body :deep(p) { margin: 0 0 10px; }
-.guide-body :deep(ul) { margin: 0 0 12px; padding-left: 22px; }
+.guide-body :deep(ul), .guide-body :deep(ol) { margin: 0 0 12px; padding-left: 22px; }
 .guide-body :deep(li) { margin-bottom: 4px; }
 .guide-body :deep(a) { color: var(--color-primary); text-decoration: none; }
 .guide-body :deep(a:hover) { text-decoration: underline; }
+.guide-body :deep(code) { background: #f0f2f8; border-radius: 4px; padding: 1px 5px; font-size: 12.5px; }
+.guide-body :deep(blockquote) {
+  margin: 12px 0; padding: 10px 14px; border-left: 3px solid var(--color-primary);
+  background: #f3f6ff; border-radius: 0 8px 8px 0;
+}
+.guide-body :deep(hr) { border: 0; border-top: 1px solid var(--color-border); margin: 20px 0; }
+
+/* таблицы: ширина не ломает вёрстку на телефоне */
+.guide-body :deep(.md-table) { overflow-x: auto; margin: 0 0 14px; }
+.guide-body :deep(table) { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.guide-body :deep(th), .guide-body :deep(td) {
+  border: 1px solid var(--color-border); padding: 6px 10px; text-align: left; vertical-align: top;
+}
+.guide-body :deep(th) { background: #f4f6fb; font-weight: 600; }
+html[data-theme='dark'] .guide-body :deep(th) { background: #202734; }
+html[data-theme='dark'] .guide-body :deep(code) { background: #202734; }
+html[data-theme='dark'] .guide-body :deep(blockquote) { background: #1c2432; }
 
 /* скриншоты: рамка, подпись, клик — полный размер */
 .guide-body :deep(figure.rt-figure) {
@@ -322,7 +302,7 @@ html[data-theme='dark'] .guide-nav-item:hover { background: #232b37; }
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--color-bg);
+  background: var(--color-surface);
 }
 .guide-body :deep(figure.rt-figure img) {
   display: block;
@@ -335,8 +315,17 @@ html[data-theme='dark'] .guide-nav-item:hover { background: #232b37; }
   color: var(--color-text-muted);
   border-top: 1px solid var(--color-border);
 }
-@media (max-width: 800px) {
-  .guide-layout { grid-template-columns: 1fr; }
-  .guide-nav { position: static; display: flex; flex-wrap: wrap; }
+
+@media (max-width: 900px) {
+  .guide-layout { grid-template-columns: minmax(0, 1fr); }
+  .guide-nav { display: none; }
+  .guide-select {
+    display: block; width: 100%; margin-bottom: 12px; padding: 8px 10px;
+    border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+    background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13px;
+  }
+  .guide-article { padding: 12px 14px; }
+  .guide-actions { width: 100%; }
+  .guide-actions .btn { flex: 1; justify-content: center; }
 }
 </style>

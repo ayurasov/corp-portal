@@ -25,7 +25,6 @@ export const useAppDataStore = defineStore('appData', {
       try {
         // последняя версия — для бейджа «новое» у «Что нового»
         try {
-          const { repo } = await import('../repositories')
           const rel = await repo.releases()
           this.latestRelease = rel.latest || null
         } catch { /* раздел не критичен */ }

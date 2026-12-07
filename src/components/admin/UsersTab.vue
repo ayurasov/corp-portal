@@ -1,31 +1,23 @@
 <script setup>
-/** Управление учётными записями: создание, полномочия, сброс пароля. */
-import { computed, onMounted, ref } from 'vue'
+/** Управление учётными записями: создание, полномочия, сброс пароля.
+ * Сортировка и постраничная выдача — на сервере. */
+import { onMounted, ref, watch } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
 import SortTh from '../common/SortTh.vue'
-import { useTableSort } from '../../utils/tableSort'
+import TablePagination from '../common/TablePagination.vue'
 import ConfirmModal from '../common/ConfirmModal.vue'
 import EmptyState from '../common/EmptyState.vue'
 import ModalBase from '../common/ModalBase.vue'
 import { repo } from '../../repositories'
 import { usePortalStore } from '../../stores/portalStore'
 import { useToastStore } from '../../stores/toastStore'
+import { useRegistryTable } from '../../composables/useRegistryTable'
 import { getInitials, getAvatarColor } from '../../utils/avatar'
 
 const toast = useToastStore()
 const portal = usePortalStore()
 
-const users = ref([])
-
-// сортировка по клику на заголовок
-const { sortBy, sortDir, toggle, apply } = useTableSort('login')
-const sortedUsers = computed(() => apply(users.value, {
-  login: (u) => u.login,
-  name: (u) => u.name,
-  role: (u) => u.role,
-  status: (u) => (u.isActive === false ? '0' : '1'),
-}))
 const capabilities = ref([])
 const q = ref('')
 const editOpen = ref(false)
@@ -33,6 +25,21 @@ const deleteTarget = ref(null)
 const tempPassword = ref(null)
 const form = ref({})
 const saving = ref(false)
+
+const table = useRegistryTable({
+  fetcher: async (state) => {
+    const data = await repo.users({ q: q.value || undefined, ...state })
+    capabilities.value = data.capabilities || []
+    return data
+  },
+  sortKey: 'login',
+  buildParams: (state) => state,
+})
+
+watch(q, () => {
+  table.page = 1
+  table.load()
+})
 
 const CAP_LABELS = {
   'org.manage': 'Структура компании',
@@ -45,13 +52,11 @@ const CAP_LABELS = {
 }
 
 async function load() {
-  const data = await repo.users({ q: q.value || undefined })
-  users.value = data.items
-  capabilities.value = data.capabilities
+  await table.reload()
 }
 onMounted(() => {
   load()
-  if (!portal.employees.length) portal.fetchEmployees()
+  if (!portal.employeeDirectory.length) portal.fetchEmployeeDirectory()
 })
 
 function openCreate() {
@@ -122,29 +127,30 @@ function toggleCap(cap) {
   <div class="toolbar">
     <div style="position: relative">
       <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
-      <input v-model="q" class="input" style="min-width: 240px; padding-left: 30px" type="search" placeholder="Поиск…" @input="load">
+      <input v-model="q" class="input" style="min-width: 240px; padding-left: 30px" type="search" placeholder="Поиск…">
     </div>
+    <span class="muted" style="font-size: 12.5px">записей: {{ table.total }}</span>
     <button class="btn btn-primary" type="button" style="margin-left: auto" @click="openCreate">
       <AppIcon name="plus" :size="14" /> Новый пользователь
     </button>
   </div>
 
-  <div class="card" style="overflow-x: auto">
-    <EmptyState v-if="!users.length" icon="users" title="Пользователей не найдено" />
+  <div class="card" style="padding: 0; overflow-x: auto">
+    <EmptyState v-if="table.isEmpty" icon="users" title="Пользователей не найдено" />
     <table v-else class="grid">
       <thead>
         <tr>
           <th style="width: 44px"></th>
-          <SortTh label="Логин" :active="sortBy === 'login'" :dir="sortDir" @sort="toggle('login')" />
-          <SortTh label="Имя" :active="sortBy === 'name'" :dir="sortDir" @sort="toggle('name')" />
-          <SortTh label="Роль" :active="sortBy === 'role'" :dir="sortDir" @sort="toggle('role')" />
+          <SortTh label="Логин" :active="table.sortBy === 'login'" :dir="table.sortDir" @sort="table.toggleSort('login')" />
+          <SortTh label="Имя" :active="table.sortBy === 'name'" :dir="table.sortDir" @sort="table.toggleSort('name')" />
+          <SortTh label="Роль" :active="table.sortBy === 'role'" :dir="table.sortDir" @sort="table.toggleSort('role')" />
           <th>Полномочия</th>
-          <SortTh label="Статус" :active="sortBy === 'status'" :dir="sortDir" @sort="toggle('status')" />
+          <SortTh label="Статус" :active="table.sortBy === 'status'" :dir="table.sortDir" @sort="table.toggleSort('status')" />
           <th style="width: 130px"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="u in sortedUsers" :key="u.id">
+        <tr v-for="u in table.items" :key="u.id">
           <td><div class="avatar avatar-sm" :style="{ background: getAvatarColor(u.displayName) }">{{ getInitials(u.displayName) }}</div></td>
           <td style="font-weight: 600">{{ u.login }}</td>
           <td>{{ u.displayName }}</td>
@@ -169,6 +175,19 @@ function toggleCap(cap) {
       </tbody>
     </table>
   </div>
+
+  <TablePagination
+    :total="table.total"
+    :page="table.page"
+    :pages="table.pages"
+    :from="table.from"
+    :to="table.to"
+    :per-page="table.perPage"
+    :loading="table.loading"
+    label="Пользователей"
+    @page="table.setPage"
+    @per-page="table.setPerPage"
+  />
 
   <ModalBase v-if="editOpen" :title="form.id ? `Пользователь ${form.login}` : 'Новый пользователь'" @close="editOpen = false">
     <div v-if="tempPassword" class="card card-pad" style="background: #f0faf4; border-color: #bfe5cf; margin-bottom: 16px">
@@ -210,7 +229,7 @@ function toggleCap(cap) {
         <label for="u-employee">Сотрудник справочника (для прав по подразделению)</label>
         <select id="u-employee" v-model="form.employeeId" class="select">
           <option :value="null">— не привязан —</option>
-          <option v-for="e in portal.employees" :key="e.id" :value="e.id">{{ e.fullName }} · {{ e.department || '—' }}</option>
+          <option v-for="e in portal.employeeDirectory" :key="e.id" :value="e.id">{{ e.fullName }} · {{ e.department || '—' }}</option>
         </select>
       </div>
       <div v-if="form.id" class="field">

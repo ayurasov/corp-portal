@@ -23,6 +23,25 @@ async function refreshCsrf() {
 
 const delay = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * Постраничная выдача для mock-режима — тот же контракт, что у сервера:
+ * {items, total, page, perPage, pages}.
+ */
+function paginateMock(items, params = {}) {
+  const perPage = Number(params.perPage) > 0 ? Number(params.perPage) : 50
+  const page = Number(params.page) > 0 ? Number(params.page) : 1
+  const total = items.length
+  const pages = Math.max(1, Math.ceil(total / perPage))
+  const start = (page - 1) * perPage
+  return {
+    items: items.slice(start, start + perPage),
+    total,
+    page,
+    perPage,
+    pages,
+  }
+}
+
 const mockRepo = {
   async login() {
     await delay()
@@ -124,7 +143,11 @@ const mockRepo = {
       const q = params.q.toLowerCase()
       items = items.filter((e) => e.fullName.toLowerCase().includes(q))
     }
-    return { items }
+    return paginateMock(items, params)
+  },
+  async employeeDirectory() {
+    await delay()
+    return { items: mockEmployees, total: mockEmployees.length }
   },
   async policies(params = {}) {
     await delay()
@@ -135,7 +158,20 @@ const mockRepo = {
       const q = params.q.toLowerCase()
       items = items.filter((p) => p.title.toLowerCase().includes(q))
     }
-    return { items }
+    return paginateMock(items, params)
+  },
+  async policyFacets() {
+    await delay()
+    const count = (list, key) => list.reduce((acc, item) => {
+      acc[item[key]] = (acc[item[key]] || 0) + 1
+      return acc
+    }, {})
+    const statuses = count(mockPolicies, 'actionStatus')
+    const types = count(mockPolicies, 'docType')
+    const toList = (obj) => Object.entries(obj)
+      .map(([value, n]) => ({ value, count: n }))
+      .sort((a, b) => b.count - a.count)
+    return { actionStatus: toList(statuses), docType: toList(types) }
   },
   async duties(params = {}) {
     await delay()
@@ -145,7 +181,7 @@ const mockRepo = {
       const q = params.q.toLowerCase()
       items = items.filter((d) => d.title.toLowerCase().includes(q))
     }
-    return { items }
+    return paginateMock(items, params)
   },
   async directories() {
     await delay()
@@ -159,7 +195,7 @@ const mockRepo = {
       const q = params.q.toLowerCase()
       items = items.filter((d) => d.title.toLowerCase().includes(q))
     }
-    return { items }
+    return paginateMock(items, params)
   },
   async documentCategories() {
     await delay()
@@ -192,6 +228,8 @@ const httpRepo = {
   updateAnnouncement: (id, payload) => http.patch(`/announcements/${id}`, payload),
   deleteAnnouncement: (id) => http.delete(`/announcements/${id}`),
   employees: (params) => http.get('/employees', params),
+  employeeDirectory: () => http.get('/employees/directory'),
+  employee: (id) => http.get(`/employees/${id}`),
   search: (q) => http.get('/search', { q }),
   createEmployee: (payload) => http.post('/employees', payload),
   updateEmployee: (id, payload) => http.patch(`/employees/${id}`, payload),
@@ -202,13 +240,23 @@ const httpRepo = {
   setupStatus: () => http.get('/setup/status'),
   runSetup: (payload) => http.post('/setup/wizard', payload),
   policies: (params) => http.get('/policies', params),
+  policyFacets: () => http.get('/policies/facets'),
+  policy: (id) => http.get(`/policies/${id}`),
   createPolicy: (payload) => http.post('/policies', payload),
   updatePolicy: (id, payload) => http.patch(`/policies/${id}`, payload),
   deletePolicy: (id) => http.delete(`/policies/${id}`),
   duties: (params) => http.get('/duties', params),
+  createDuty: (payload) => http.post('/duties', payload),
+  updateDuty: (id, payload) => http.patch(`/duties/${id}`, payload),
+  deleteDuty: (id) => http.delete(`/duties/${id}`),
   directories: () => http.get('/directories'),
   documents: (params) => http.get('/documents', params),
   documentCategories: () => http.get('/documents/categories'),
+  updateDocument: (id, payload) => http.patch(`/documents/${id}`, payload),
+  deleteDocument: (id) => http.delete(`/documents/${id}`),
+  correspondenceRecord: (id) => http.get(`/correspondence/${id}`),
+  updateCorrespondence: (id, payload) => http.patch(`/correspondence/${id}`, payload),
+  updateCalendarEvent: (id, payload) => http.patch(`/calendar/${id}`, payload),
   settingsPublic: () => http.get('/settings/public'),
   changePassword: (payload) => http.post('/auth/change-password', payload),
   auditEvents: (params) => http.get('/users/audit', params),

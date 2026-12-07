@@ -1,12 +1,19 @@
 <script setup>
 /** Дашборд руководителя (фаза 13, v0.10.0): агрегаты портала на картах и графиках ECharts. */
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import * as echarts from 'echarts'
+// Выборочный импорт ECharts: портал использует только столбчатую и кольцевую
+// диаграммы — полный импорт тянул в чанк дашборда больше мегабайта.
+import * as echarts from 'echarts/core'
+import { BarChart, PieChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import { repo } from '../repositories'
 import { useUiStore } from '../stores/uiStore'
+
+echarts.use([BarChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
 const ui = useUiStore()
 const data = ref(null)

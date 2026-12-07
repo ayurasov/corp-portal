@@ -1,18 +1,22 @@
 <script setup>
-/** Библиотека документов: поиск, категории, скачивание/просмотр, загрузка (админ). */
-import { computed, onMounted, ref, watch } from 'vue'
+/** Библиотека документов: поиск, категории, скачивание/просмотр, загрузка (админ).
+ * Сортировка и постраничная выдача — на сервере. */
+import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
+import DocumentEditModal from '../components/documents/DocumentEditModal.vue'
 import FilePreviewModal from '../components/common/FilePreviewModal.vue'
 import SortTh from '../components/common/SortTh.vue'
-import { useTableSort } from '../utils/tableSort'
+import TablePagination from '../components/common/TablePagination.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import ModalBase from '../components/common/ModalBase.vue'
+import { useRegistryTable } from '../composables/useRegistryTable'
 import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
 import { useToastStore } from '../stores/toastStore'
+import { formatDate as fmtDate, formatSize as fmtSize } from '../utils/formatters'
 
 const route = useRoute()
 const portal = usePortalStore()
@@ -24,28 +28,33 @@ const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const category = ref('')
 const uploadOpen = ref(false)
 const deleteTarget = ref(null)
+const editTarget = ref(null)
 const uploadForm = ref({ title: '', category: '', file: null })
 const uploading = ref(false)
 
+const table = useRegistryTable({
+  store: portal,
+  key: 'documents',
+  sortKey: 'title',
+  buildParams: (state) => ({
+    q: q.value || undefined,
+    category: category.value || undefined,
+    ...state,
+  }),
+})
+
 onMounted(() => {
-  portal.fetchDocuments()
+  table.reload()
   portal.fetchDocumentCategories()
 })
 watch([q, category], () => {
-  portal.fetchDocuments({ q: q.value || undefined, category: category.value || undefined })
+  table.page = 1
+  table.load()
 })
 watch(() => route.query.q, (value) => {
   if (typeof value === 'string') q.value = value
 })
 
-function fmtSize(bytes) {
-  if (!bytes) return '—'
-  if (bytes > 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' МБ'
-  return Math.round(bytes / 1024) + ' КБ'
-}
-function fmtDate(iso) {
-  return new Date(iso).toLocaleDateString('ru-RU')
-}
 function extClass(fileName) {
   const ext = fileName.split('.').pop().toLowerCase()
   if (ext === 'pdf') return 'badge-urgent'
@@ -70,7 +79,7 @@ async function submitUpload() {
     await http.postForm('/documents', fd)
     uploadOpen.value = false
     uploadForm.value = { title: '', category: '', file: null }
-    await Promise.all([portal.fetchDocuments(), portal.fetchDocumentCategories()])
+    await Promise.all([table.reload(), portal.fetchDocumentCategories()])
     toast.push('Документ загружен')
   } catch (e) {
     toast.push(e.payload?.message || 'Не удалось загрузить документ', 'error')
@@ -85,7 +94,7 @@ async function confirmDelete() {
   try {
     const { http } = await import('../repositories/http/apiClient')
     await http.delete(`/documents/${id}`)
-    await portal.fetchDocuments()
+    await table.reload()
     toast.push('Документ удалён')
   } catch {
     toast.push('Не удалось удалить', 'error')
@@ -111,31 +120,13 @@ function canPreview(d) {
 function openPreview(d) {
   if (canPreview(d)) preview.value = d
 }
-
-// сортировка внутри категории по клику на заголовок
-const { sortBy, sortDir, toggle, apply } = useTableSort('createdAt', 'desc')
-const sortRows = (list) => apply(list, {
-  title: (d) => d.title,
-  size: (d) => d.size,
-  createdAt: (d) => d.createdAt,
-})
-
-const grouped = computed(() => {
-  const map = new Map()
-  for (const d of portal.documents) {
-    const key = d.category || 'Без категории'
-    if (!map.has(key)) map.set(key, [])
-    map.get(key).push(d)
-  }
-  return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ru'))
-})
 </script>
 
 <template>
   <div class="view-header">
     <div>
       <h2>Документы</h2>
-      <div class="view-subtitle">Библиотека документов портала: {{ portal.documents.length }}</div>
+      <div class="view-subtitle">Библиотека документов портала: {{ table.total }}</div>
     </div>
     <div style="display: flex; gap: 8px">
       <a class="btn" href="/api/documents/export" download style="text-decoration: none">
@@ -158,48 +149,69 @@ const grouped = computed(() => {
     </select>
   </div>
 
-  <EmptyState v-if="!portal.documents.length" icon="folder" title="Документов не найдено" hint="Попробуйте изменить запрос" />
+  <div class="card" style="padding: 0; overflow-x: auto">
+    <table class="grid">
+      <thead>
+        <tr>
+          <th style="width: 70px">Тип</th>
+          <SortTh label="Название" :active="table.sortBy === 'title'" :dir="table.sortDir" @sort="table.toggleSort('title')" />
+          <SortTh label="Категория" :active="table.sortBy === 'category'" :dir="table.sortDir" @sort="table.toggleSort('category')" />
+          <SortTh label="Размер" :active="table.sortBy === 'size'" :dir="table.sortDir" @sort="table.toggleSort('size')" />
+          <SortTh label="Дата" :active="table.sortBy === 'createdAt'" :dir="table.sortDir" @sort="table.toggleSort('createdAt')" />
+          <th style="width: 110px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="d in table.items" :key="d.id">
+          <td><span class="badge" :class="extClass(d.fileName)">{{ (d.fileName.split('.').pop() || '').toUpperCase() }}</span></td>
+          <td>
+            <div style="font-weight: 600">{{ d.title }}</div>
+            <div class="muted" style="font-size: 12px">{{ d.fileName }}</div>
+          </td>
+          <td class="muted">{{ d.category || '—' }}</td>
+          <td class="muted">{{ fmtSize(d.size) }}</td>
+          <td class="muted">{{ fmtDate(d.createdAt) }}</td>
+          <td style="white-space: nowrap; text-align: right">
+            <button v-if="canPreview(d)" class="btn btn-sm" type="button" title="Предпросмотр" @click="openPreview(d)">
+              <AppIcon name="search" :size="13" /> Открыть
+            </button>
+            <a v-if="d.contentUrl" class="btn btn-sm" :href="d.contentUrl" :download="d.fileName" title="Скачать">
+              <AppIcon name="download" :size="13" />
+            </a>
+            <button v-if="auth.isAdmin" class="btn btn-sm" type="button" title="Изменить" @click="editTarget = d">
+              <AppIcon name="edit" :size="13" />
+            </button>
+            <button v-if="auth.isAdmin" class="btn btn-sm btn-danger" type="button" title="Удалить" @click="deleteTarget = d">
+              <AppIcon name="trash" :size="13" />
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <EmptyState v-if="table.isEmpty" icon="folder" title="Документов не найдено" hint="Попробуйте изменить запрос" />
+  </div>
 
-  <template v-for="[cat, list] in grouped" :key="cat">
-    <div class="group-title"><AppIcon name="folder" :size="13" /> {{ cat }} <span class="tag">{{ list.length }}</span></div>
-    <div class="card" style="margin-bottom: 14px; overflow-x: auto">
-      <table class="grid">
-        <thead>
-          <tr>
-            <th style="width: 70px">Тип</th>
-            <SortTh label="Название" :active="sortBy === 'title'" :dir="sortDir" @sort="toggle('title')" />
-            <SortTh label="Размер" :active="sortBy === 'size'" :dir="sortDir" @sort="toggle('size')" />
-            <SortTh label="Дата" :active="sortBy === 'createdAt'" :dir="sortDir" @sort="toggle('createdAt')" />
-            <th style="width: 110px"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="d in sortRows(list)" :key="d.id">
-            <td><span class="badge" :class="extClass(d.fileName)">{{ (d.fileName.split('.').pop() || '').toUpperCase() }}</span></td>
-            <td>
-              <div style="font-weight: 600">{{ d.title }}</div>
-              <div class="muted" style="font-size: 12px">{{ d.fileName }}</div>
-            </td>
-            <td class="muted">{{ fmtSize(d.size) }}</td>
-            <td class="muted">{{ fmtDate(d.createdAt) }}</td>
-            <td style="white-space: nowrap; text-align: right">
-              <button v-if="canPreview(d)" class="btn btn-sm" type="button" title="Предпросмотр" @click="openPreview(d)">
-                <AppIcon name="search" :size="13" /> Открыть
-              </button>
-              <a v-if="d.contentUrl" class="btn btn-sm" :href="d.contentUrl" :download="d.fileName" title="Скачать">
-                <AppIcon name="download" :size="13" />
-              </a>
-              <button v-if="auth.isAdmin" class="btn btn-sm btn-danger" type="button" title="Удалить" @click="deleteTarget = d">
-                <AppIcon name="trash" :size="13" />
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </template>
+  <TablePagination
+    :total="table.total"
+    :page="table.page"
+    :pages="table.pages"
+    :from="table.from"
+    :to="table.to"
+    :per-page="table.perPage"
+    :loading="table.loading"
+    label="Документов"
+    @page="table.setPage"
+    @per-page="table.setPerPage"
+  />
 
   <FilePreviewModal v-if="preview" :file="preview" @close="preview = null" />
+
+  <DocumentEditModal
+    v-if="editTarget"
+    :doc="editTarget"
+    @close="editTarget = null"
+    @saved="table.reload()"
+  />
 
   <ModalBase v-if="uploadOpen" title="Загрузка документа" @close="uploadOpen = false">
     <form @submit.prevent="submitUpload">

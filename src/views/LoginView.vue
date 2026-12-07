@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import { ORG_NAME } from '../config/orgName'
+import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { useSettingsStore } from '../stores/settingsStore'
 
@@ -17,7 +18,6 @@ const loginHint = ref('')
 onMounted(async () => {
   settings.loadPublic()
   try {
-    const { repo } = await import('../repositories')
     const data = await repo.loginHint()
     if (data?.loginHint) loginHint.value = data.loginHint
   } catch { /* подсказка необязательна */ }

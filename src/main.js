@@ -6,7 +6,6 @@ import { installAndroidBackButton } from './integrations/androidBackButton'
 import { backdropClose } from './directives/backdropClose'
 import { clickOutside } from './directives/clickOutside'
 import router from './router'
-import { useUiStore } from './stores/uiStore'
 import './style.css'
 
 const app = createApp(App)

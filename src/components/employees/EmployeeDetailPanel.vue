@@ -1,11 +1,13 @@
 <script setup>
-/** Карточка сотрудника: модальное окно с фото, контактами и реквизитами. */
-import { computed } from 'vue'
+/** Карточка сотрудника: модальное окно с фото, контактами и реквизитами.
+ * Загружается по id — карточка открывается из любого раздела,
+ * в том числе с другой страницы реестра. */
+import { computed, ref, watch } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
 import ModalBase from '../common/ModalBase.vue'
 import EmployeeAvatar from './EmployeeAvatar.vue'
-import { usePortalStore } from '../../stores/portalStore'
+import { repo } from '../../repositories'
 import { useToastStore } from '../../stores/toastStore'
 import { useUiStore } from '../../stores/uiStore'
 
@@ -13,11 +15,20 @@ const props = defineProps({
   employeeId: { type: Number, required: true },
 })
 
-const portal = usePortalStore()
 const ui = useUiStore()
 const toast = useToastStore()
 
-const employee = computed(() => portal.employees.find((e) => e.id === props.employeeId))
+const employee = ref(null)
+
+watch(() => props.employeeId, async (id) => {
+  employee.value = null
+  try {
+    employee.value = await repo.employee(id)
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось загрузить карточку сотрудника', 'error')
+    ui.closeEmployee()
+  }
+}, { immediate: true })
 
 const years = computed(() => {
   if (!employee.value?.birthDate) return null
@@ -70,7 +81,7 @@ async function copy(value, label) {
       </div>
     </div>
 
-    <div class="info-grid">
+    <div v-if="employee" class="info-grid">
       <div v-if="employee.email" class="info-item">
         <AppIcon class="info-icon" name="mail" :size="16" />
         <div style="min-width: 0">
@@ -142,7 +153,7 @@ async function copy(value, label) {
       </div>
     </div>
 
-    <div v-if="employee.department" style="margin-top: 16px">
+    <div v-if="employee?.department" style="margin-top: 16px">
       <RouterLink
         :to="{ name: 'employees', query: { department: employee.department } }"
         class="btn"

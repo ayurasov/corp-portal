@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import AppIcon from './AppIcon.vue'
 import ModalBase from './ModalBase.vue'
+import { buildApiUrl, resolveApiBaseUrl } from '../../config/apiBaseUrl'
 
 const props = defineProps({
   file: { type: Object, required: true },
@@ -48,7 +49,6 @@ async function loadPdf() {
   loading.value = true
   failed.value = ''
   try {
-    const { buildApiUrl, resolveApiBaseUrl } = await import('../../config/apiBaseUrl')
     const resp = await fetch(buildApiUrl(resolveApiBaseUrl(), previewUrl.value.replace(/^\/api/, '')), {
       credentials: 'include',
     })

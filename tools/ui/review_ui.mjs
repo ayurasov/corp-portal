@@ -3,7 +3,8 @@
 // файлов в положениях и корреспонденции.
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
-const BASE = 'http://192.168.2.129:4090'
+// Стенд по умолчанию; REVIEW_BASE — локальная сборка (npm run preview)
+const BASE = process.env.REVIEW_BASE || 'http://192.168.2.129:4090'
 const errors = []
 let passed = 0
 function ok(name) { passed++; console.log(`  ✓ ${name}`) }
@@ -16,16 +17,20 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 page.on('console', (m) => {
-  // 401 на /login до входа — штатный bootstrap неавторизованного
-  if (m.type() === 'error' && !m.text().includes('favicon') && !m.text().includes('401')) {
+  // 401 на /login до входа и favicon — штатные сообщения
+  const at = m.location()?.url || ''
+  if (m.type() === 'error' && !at.includes('favicon') && !m.text().includes('favicon') && !m.text().includes('401')) {
     errors.push(`console: ${m.text()}`)
   }
 })
 
 await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' })
-await page.fill('#login', 'admin')
-await page.fill('#password', 'admin123')
-await page.click('button[type="submit"]')
+// на локальной сборке (VITE_API_MODE=mock) сессия уже есть — форма входа не показывается
+if (await page.locator('#login').count()) {
+  await page.fill('#login', 'admin')
+  await page.fill('#password', 'admin123')
+  await page.click('button[type="submit"]')
+}
 await page.waitForSelector('.sidebar', { timeout: 15000 })
 ok('логин')
 
@@ -77,23 +82,79 @@ await page.keyboard.press('Escape')
 await page.waitForTimeout(300)
 ;(await page.locator('.detail-modal').count()) === 0 ? ok('карточка закрылась по Esc') : fail('карточка', 'не закрылась')
 
-// 4. Руководство: markdown-рендер, скриншоты, переход по ссылке
+// 4. Руководство: статья из markdown, скриншоты, поиск по разделам,
+// переход по оглавлению, ссылки на разделы портала, PDF/DOCX
 await page.goto(`${BASE}/guide`, { waitUntil: 'networkidle' })
 await page.waitForTimeout(700)
+const h1 = await page.locator('.guide-body h1').count()
+const h2 = await page.locator('.guide-body h2').count()
+const h3 = await page.locator('.guide-body h3').count()
+h1 >= 1 && h2 >= 1 ? ok(`руководство: статья отрендерена (h1=${h1}, h2=${h2}, h3=${h3})`) : fail('руководство', 'нет заголовков markdown')
+const tocItems = await page.locator('.guide-nav-item').count()
+tocItems >= 5 ? ok(`руководство: оглавление (пунктов ${tocItems})`) : fail('руководство-оглавление', `пунктов=${tocItems}`)
 const figs = await page.locator('figure.rt-figure img').count()
 figs >= 1 ? ok(`руководство: скриншотов в статье ${figs}`) : fail('руководство', 'нет скриншотов')
-const brokenShots = await page.evaluate(async () => {
-  const imgs = [...document.querySelectorAll('figure.rt-figure img')]
-  return imgs.filter((i) => !i.complete || i.naturalWidth === 0).length
+// ленивые картинки подгружаются прокруткой статьи
+await page.evaluate(async () => {
+  const box = document.querySelector('.app-content') || document.scrollingElement
+  const step = Math.max(200, Math.floor(box.clientHeight * 0.8))
+  for (let y = 0; y < box.scrollHeight; y += step) {
+    box.scrollTop = y
+    await new Promise((r) => setTimeout(r, 120))
+  }
+  box.scrollTop = 0
 })
-brokenShots === 0 ? ok('все скриншоты загрузились') : fail('руководство', `битых картинок: ${brokenShots}`)
-;(await page.locator('.guide-body h3, .guide-body h4').count()) >= 1 ? ok('заголовки в статье рендерятся') : fail('руководство', 'нет заголовков markdown')
-// переход по ссылке из статьи: первая ссылка «каталог» ведёт в статью
-// про сотрудников — активная статья должна смениться без перезагрузки
+await page.waitForTimeout(700)
+const shots = await page.evaluate(() => {
+  const imgs = [...document.querySelectorAll('figure.rt-figure img')]
+  return {
+    broken: imgs.filter((i) => i.complete && i.naturalWidth === 0).length,
+    pending: imgs.filter((i) => !i.complete).length,
+  }
+})
+shots.broken === 0 && shots.pending === 0
+  ? ok('все скриншоты загрузились')
+  : fail('руководство', `битых: ${shots.broken}, не загружено: ${shots.pending}`)
+// клик по рисунку — полноэкранный просмотр
+await page.locator('figure.rt-figure img').first().click()
+await page.waitForSelector('.viewer-overlay', { timeout: 5000 })
+ok('клик по скриншоту открыл полноэкранный просмотр')
+await page.keyboard.press('Escape')
+await page.waitForTimeout(300)
+// PDF и DOCX руководства доступны
+const pdfLink = page.locator('a[href="/guide/guide.pdf"]')
+const docxLink = page.locator('a[href="/guide/guide.docx"]')
+;(await pdfLink.count()) >= 1 ? ok('ссылка на PDF руководства есть') : fail('руководство-pdf', 'ссылка не найдена')
+;(await docxLink.count()) >= 1 ? ok('ссылка на DOCX руководства есть') : fail('руководство-docx', 'ссылка не найдена')
+const pdfHead = await page.request.get(`${BASE}/guide/guide.pdf`)
+pdfHead.ok() ? ok('PDF руководства отдаётся сервером') : fail('руководство-pdf', `статус ${pdfHead.status()}`)
+// поиск по разделам: находит раздел и подсвечивает его в оглавлении
+await page.fill('.guide-search input', 'корреспонденц')
+await page.waitForTimeout(400)
+const found = await page.locator('.guide-nav-item').count()
+const matched = await page.locator('.guide-nav-item.match').count()
+found >= 1 && matched >= 1
+  ? ok(`поиск по руководству: найдено разделов ${found}, подсвечено ${matched}`)
+  : fail('руководство-поиск', `найдено=${found}, подсвечено=${matched}`)
+await page.fill('.guide-search input', '')
+await page.waitForTimeout(300)
+// переход по номеру раздела в оглавлении: третий пункт — к разделу «Навигация»
+await page.locator('.guide-nav-item').nth(2).click()
+await page.waitForTimeout(600)
+const hash = page.url().split('#')[1] || ''
+const tocActive = await page.locator('.guide-nav-item.active').count()
+hash && tocActive === 1
+  ? ok(`переход по оглавлению: якорь #${decodeURIComponent(hash)}, пункт подсвечен`)
+  : fail('руководство-оглавление-переход', `hash=${hash}, active=${tocActive}`)
+// переход по ссылке статьи в раздел портала — без перезагрузки страницы
+await page.evaluate(() => { window.__spaMarker = 'ok' })
 await page.locator('.guide-body a[data-spa-link]').first().click()
-await page.waitForTimeout(500)
-const articleTitle = (await page.locator('.guide-article h3').first().textContent()).trim()
-articleTitle === 'Сотрудники' ? ok('переход по ссылке статьи (статья сменилась)') : fail('руководство-ссылка', `статья: ${articleTitle}`)
+await page.waitForTimeout(700)
+const spaKept = await page.evaluate(() => window.__spaMarker === 'ok')
+const urlAfter = page.url()
+spaKept && urlAfter.includes('/employees')
+  ? ok('переход по ссылке статьи в раздел портала без перезагрузки')
+  : fail('руководство-ссылка', `url=${urlAfter}, spa=${spaKept}`)
 
 // 5. Внутренняя политика: карточка положения → предпросмотр файла
 await page.goto(`${BASE}/policies`, { waitUntil: 'networkidle' })
@@ -149,6 +210,38 @@ await page.reload({ waitUntil: 'networkidle' })
 await page.waitForTimeout(500)
 const badge = await page.locator('.whats-new-btn .nav-badge').count()
 badge === 1 ? ok('бейдж «новое» у кнопки «Что нового»') : fail('бейдж', `count=${badge}`)
+
+// 8. Пагинация: общее число, размер страницы, выбор конкретной страницы
+await page.goto(`${BASE}/correspondence`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(900)
+const pagInfo = (await page.locator('.pagination-info').first().textContent()).replace(/\s+/g, ' ').trim()
+const RE_TOTAL = /из \d+$/
+RE_TOTAL.test(pagInfo) ? ok(`пагинация: «${pagInfo}»`) : fail('пагинация', pagInfo)
+const numBtns = await page.locator('.page-number').count()
+numBtns >= 3 ? ok(`пагинация: номера страниц (кнопок ${numBtns})`) : fail('номера страниц', `кнопок=${numBtns}`)
+// переход к конкретной странице кнопкой
+await page.locator('.page-number', { hasText: /^3$/ }).first().click()
+await page.waitForTimeout(900)
+const activeAfterClick = (await page.locator('.page-number.active').first().textContent()).trim()
+activeAfterClick === '3' ? ok('пагинация: клик по номеру страницы') : fail('клик по номеру', `active=${activeAfterClick}`)
+// переход к конкретной странице вводом
+await page.locator('.page-jump-input').first().fill('7')
+await page.keyboard.press('Enter')
+await page.waitForTimeout(1000)
+const activeAfterJump = (await page.locator('.page-number.active').first().textContent()).trim()
+activeAfterJump === '7' ? ok('пагинация: переход к странице вводом') : fail('переход вводом', `active=${activeAfterJump}`)
+// размер страницы
+await page.locator('.page-size-select').first().selectOption('100')
+await page.waitForTimeout(1000)
+const sizeInfo = (await page.locator('.pagination-info').first().textContent()).replace(/\s+/g, ' ').trim()
+const RE_RANGE = /1–100 из \d+/
+RE_RANGE.test(sizeInfo) ? ok(`пагинация: размер страницы 100 («${sizeInfo}»)`) : fail('размер страницы', sizeInfo)
+// на последней странице «Вперёд» заблокирована
+const lastBtn = page.locator('.page-number').last()
+await lastBtn.click()
+await page.waitForTimeout(1000)
+const fwdDisabled = await page.locator('.pagination-nav .btn', { hasText: 'Вперёд' }).first().isDisabled()
+fwdDisabled ? ok('пагинация: на последней странице «Вперёд» заблокирована') : fail('Вперёд', 'кнопка активна')
 
 await browser.close()
 console.log(`\n${passed} проверок пройдено, ошибок: ${errors.length}`)

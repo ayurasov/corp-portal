@@ -312,6 +312,8 @@ html[data-theme='dark'] .notif-item.unread { background: #20293e; }
 html[data-theme='dark'] .search-result:hover { background: #232b37; }
 html[data-theme='dark'] .current-user:hover { background: #232b37; }
 html[data-theme='dark'] .view-toggle button.active { background: #24304a; }
+html[data-theme='dark'] .page-number:hover:not(:disabled) { background: #24304a; border-color: var(--color-primary); color: var(--color-primary-dark); }
+html[data-theme='dark'] .page-number.active { background: var(--color-primary); border-color: var(--color-primary); color: #10151f; }
 html[data-theme='dark'] select { background-color: var(--color-surface); }
 
 /* --- Мобильная адаптация --- */
@@ -346,6 +348,14 @@ html[data-theme='dark'] select { background-color: var(--color-surface); }
   .detail-modal { width: 100vw; height: 100vh; max-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
   .home-grid { grid-template-columns: 1fr; }
   .nav-item, .btn, .multiselect-option { min-height: 44px; }
+
+  /* Шапка раздела: заголовок и кнопки — в две строки, иначе переключатель
+     вида («Карточки/Таблица») обрезался краем экрана на 390 px. */
+  .view-header { flex-direction: column; align-items: stretch; }
+  .view-header > div { min-width: 0; }
+  .view-header > div:last-child { flex-wrap: wrap; }
+  .view-toggle { flex-wrap: wrap; }
+  .view-toggle button { flex: 1 1 auto; justify-content: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {

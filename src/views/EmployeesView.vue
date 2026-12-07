@@ -1,16 +1,21 @@
 <script setup>
 /** Каталог сотрудников: карточки/таблица, поиск, фильтры (отдел, город, формат),
- * группировка по службам с переключателем и сворачиваемыми группами. */
+ * группировка по службам с переключателем и сворачиваемыми группами.
+ * Сортировка и постраничная выдача — на сервере. */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import EmptyState from '../components/common/EmptyState.vue'
+import ModalBase from '../components/common/ModalBase.vue'
 import SearchMultiSelect from '../components/common/SearchMultiSelect.vue'
+import UserMultiSelect from '../components/common/UserMultiSelect.vue'
 import ViewModeToggle from '../components/common/ViewModeToggle.vue'
+import ViewSettingsPanel from '../components/common/ViewSettingsPanel.vue'
 import ConfirmModal from '../components/common/ConfirmModal.vue'
 import SortTh from '../components/common/SortTh.vue'
-import { useTableSort } from '../utils/tableSort'
+import TablePagination from '../components/common/TablePagination.vue'
+import { useRegistryTable } from '../composables/useRegistryTable'
 import EmployeeAvatar from '../components/employees/EmployeeAvatar.vue'
 import EmployeeEditModal from '../components/employees/EmployeeEditModal.vue'
 import { repo } from '../repositories'
@@ -34,6 +39,7 @@ const q = ref('')
 const departments = ref([])
 const location = ref('')
 const workFormat = ref('')
+const managerId = ref('')
 const mode = ref(localStorage.getItem('cp.employeesMode') || 'cards')
 // группировка — явный переключатель, состояние запоминается (фаза UI-ревью)
 const grouping = ref((localStorage.getItem('cp.employeesGrouping') ?? 'on') === 'on')
@@ -44,39 +50,110 @@ const MODES = [
   { value: 'table', label: 'Таблица', icon: 'list' },
 ]
 
+// --- Настройки вида таблицы (ViewSettingsPanel) ---
+// Состояние хранится в localStorage: панель настроек переносит настройки
+// отображения между разделами, здесь — видимость колонок и плотность строк.
+const DEFAULT_COLUMNS = [
+  { key: 'position', label: 'Должность', visible: true },
+  { key: 'department', label: 'Подразделение', visible: true },
+  { key: 'manager', label: 'Руководитель', visible: true },
+  { key: 'phoneExt', label: 'Вн. номер', visible: true },
+  { key: 'email', label: 'Почта', visible: true },
+  { key: 'workFormat', label: 'Формат', visible: true },
+  { key: 'location', label: 'Город', visible: true },
+]
+
+function loadColumns() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('cp.employeesColumns') || 'null')
+    if (!Array.isArray(saved) || !saved.length) return DEFAULT_COLUMNS.map((c) => ({ ...c }))
+    return DEFAULT_COLUMNS.map((column) => {
+      const found = saved.find((c) => c.key === column.key)
+      return { ...column, visible: found ? found.visible !== false : column.visible }
+    })
+  } catch {
+    return DEFAULT_COLUMNS.map((c) => ({ ...c }))
+  }
+}
+
+const columns = ref(loadColumns())
+const density = ref(localStorage.getItem('cp.employeesDensity') || 'normal')
+const settingsOpen = ref(false)
+
+function saveColumns(next) {
+  columns.value = next
+  localStorage.setItem('cp.employeesColumns', JSON.stringify(next))
+}
+
+watch(density, (v) => localStorage.setItem('cp.employeesDensity', v))
+
+const visibleColumns = computed(() => columns.value.filter((c) => c.visible !== false))
+const colVisible = (key) => visibleColumns.value.some((c) => c.key === key)
+
 const FORMAT_LABELS = { office: 'Офис', hybrid: 'Гибрид', remote: 'Удалённо', unknown: 'Не указан' }
 
 const departmentOptions = computed(() =>
   portal.directories.departments.map((d) => ({ id: d.name, label: d.name })),
 )
 
-// глубокая ссылка ?department=из карточки сотрудника
+/** Руководители — те, у кого есть подчинённые. */
+const managerOptions = computed(() =>
+  portal.employeeDirectory.filter((u) => portal.employeeDirectory.some((x) => x.managerId === u.id)),
+)
+
+function onManagerPick(ids) {
+  managerId.value = ids.length ? String(ids[ids.length - 1]) : ''
+}
+
+// Реестр: сортировка и постраничная выдача выполняются на сервере
+const table = useRegistryTable({
+  store: portal,
+  key: 'employees',
+  sortKey: 'fullName',
+  buildParams: (state) => ({
+    q: q.value.trim() || undefined,
+    departments: departments.value.length ? departments.value.join(',') : undefined,
+    location: location.value || undefined,
+    workFormat: workFormat.value || undefined,
+    managerId: managerId.value || undefined,
+    includeInactive: showHidden.value ? 1 : undefined,
+    ...state,
+  }),
+})
+
+// глубокая ссылка ?department=из карточки сотрудника, ?manager=из структуры
 onMounted(async () => {
   await portal.fetchDirectories()
+  if (!portal.employeeDirectory.length) await portal.fetchEmployeeDirectory()
   if (route.query.department) departments.value = [String(route.query.department)]
-  await reload()
+  if (route.query.manager) managerId.value = String(route.query.manager)
+  await table.reload()
 })
 watch(() => route.query.department, (v) => {
   if (v) departments.value = [String(v)]
-  reload()
+  table.reload()
 })
-watch([q, departments, location, workFormat], reload)
+watch(() => route.query.manager, (v) => {
+  managerId.value = v ? String(v) : ''
+  table.reload()
+})
+watch([q, departments, location, workFormat, managerId], () => {
+  table.page = 1
+  table.load()
+})
 watch(mode, (v) => localStorage.setItem('cp.employeesMode', v))
 watch(grouping, (v) => {
   localStorage.setItem('cp.employeesGrouping', v ? 'on' : 'off')
   if (!v) collapsed.value.clear()
 })
+watch(showHidden, () => {
+  table.page = 1
+  table.load()
+})
 
 async function reload() {
-  await portal.fetchEmployees({
-    q: q.value.trim() || undefined,
-    department: departments.value.length === 1 ? departments.value[0] : undefined,
-    location: location.value || undefined,
-    workFormat: workFormat.value || undefined,
-    includeInactive: showHidden.value ? 1 : undefined,
-  })
+  await table.reload()
 }
-watch(showHidden, reload)
 
 async function toggleHidden(e) {
   try {
@@ -101,27 +178,8 @@ async function confirmDelete() {
   }
 }
 
-// при мультиселекте бэкенд фильтрует по одному отделу — остальные фильтруем локально
-const filteredBase = computed(() =>
-  departments.value.length > 1
-    ? portal.employees.filter((e) => departments.value.includes(e.department))
-    : portal.employees,
-)
-
-// обратная совместимость шаблона карточек
-const filtered = filteredBase
-
-// сортировка по клику на заголовок (таблица); карточки остаются по ФИО
-const { sortBy, sortDir, toggle, apply } = useTableSort('fullName')
-const tableRows = computed(() => apply(filteredBase.value, {
-  fullName: (e) => e.fullName,
-  position: (e) => e.position,
-  department: (e) => e.department,
-  phoneExt: (e) => e.phoneExt,
-  email: (e) => e.email,
-  workFormat: (e) => e.workFormat,
-  location: (e) => e.location,
-}))
+// карточки и таблица показывают текущую страницу реестра
+const filtered = computed(() => table.items)
 
 const groups = computed(() => {
   const map = new Map()
@@ -162,7 +220,7 @@ const formatTag = (value) => {
   <div class="view-header">
     <div>
       <h2>Сотрудники</h2>
-      <div class="view-subtitle">Справочник организации: {{ filtered.length }} чел.</div>
+      <div class="view-subtitle">Справочник организации: {{ table.total }} чел.</div>
     </div>
     <div style="display: flex; gap: 8px; align-items: center">
       <button v-if="auth.can('org.manage')" class="btn btn-primary" type="button" @click="editTarget = {}">
@@ -193,11 +251,25 @@ const formatTag = (value) => {
       <input v-model="grouping" type="checkbox">
       <span>По службам</span>
     </label>
-    <label v-if="auth.can('org.manage')" class="grouping-toggle" title="Показать скрытых сотрудников">
+    <label class="grouping-toggle" title="Показать скрытых сотрудников">
       <input v-model="showHidden" type="checkbox">
       <span>Скрытые</span>
     </label>
-    <span class="muted" style="font-size: 12.5px">показано {{ filtered.length }} из {{ portal.employees.length }}</span>
+    <span class="muted" style="font-size: 12.5px">показано {{ table.from }}–{{ table.to }} из {{ table.total }}</span>
+  </div>
+
+  <div class="toolbar" style="flex-wrap: wrap">
+    <UserMultiSelect
+      :model-value="managerId ? [managerId] : []"
+      :users="managerOptions"
+      placeholder="Фильтр по руководителю"
+      empty-hint="Руководитель не выбран"
+      @update:model-value="onManagerPick"
+    />
+    <span v-if="managerId" class="muted" style="font-size: 12.5px">
+      Подчинённые: {{ table.total }}
+      <button class="btn btn-sm btn-ghost" type="button" @click="managerId = ''">Сбросить</button>
+    </span>
   </div>
 
   <EmptyState v-if="!filtered.length" icon="users" title="Никого не найдено" hint="Попробуйте изменить запрос или фильтры" />
@@ -228,6 +300,9 @@ const formatTag = (value) => {
             </div>
             <div class="employee-meta">{{ e.position || '—' }}</div>
             <div v-if="!dept && e.department" class="employee-meta">{{ e.department }}</div>
+            <div v-if="e.managerName" class="employee-meta" style="display: flex; gap: 4px; align-items: center">
+              <AppIcon name="user" :size="11" /> {{ e.managerName }}
+            </div>
             <div class="employee-meta" style="display: flex; gap: 8px; margin-top: 4px; flex-wrap: wrap">
               <span v-if="e.phoneExt"><AppIcon name="phone" :size="11" /> вн. {{ e.phoneExt }}</span>
               <span v-if="formatTag(e.workFormat)" class="tag" style="font-size: 11px">{{ formatTag(e.workFormat) }}</span>
@@ -248,30 +323,37 @@ const formatTag = (value) => {
   </template>
 
   <div v-else class="card" style="overflow-x: auto">
-    <table class="grid">
+    <div class="table-tools">
+      <button class="btn btn-sm btn-ghost" type="button" @click="settingsOpen = true">
+        <AppIcon name="settings" :size="13" /> Колонки и вид
+      </button>
+    </div>
+    <table class="grid" :class="{ 'grid-compact': density === 'compact' }">
       <thead>
         <tr>
           <th style="width: 44px"></th>
-          <SortTh label="Сотрудник" :active="sortBy === 'fullName'" :dir="sortDir" @sort="toggle('fullName')" />
-          <SortTh label="Должность" :active="sortBy === 'position'" :dir="sortDir" @sort="toggle('position')" />
-          <SortTh label="Подразделение" :active="sortBy === 'department'" :dir="sortDir" @sort="toggle('department')" />
-          <SortTh label="Вн. номер" :active="sortBy === 'phoneExt'" :dir="sortDir" @sort="toggle('phoneExt')" />
-          <SortTh label="Почта" :active="sortBy === 'email'" :dir="sortDir" @sort="toggle('email')" />
-          <SortTh label="Формат" :active="sortBy === 'workFormat'" :dir="sortDir" @sort="toggle('workFormat')" />
-          <SortTh label="Город" :active="sortBy === 'location'" :dir="sortDir" @sort="toggle('location')" />
+          <SortTh label="Сотрудник" :active="table.sortBy === 'fullName'" :dir="table.sortDir" @sort="table.toggleSort('fullName')" />
+          <SortTh v-if="colVisible('position')" label="Должность" :active="table.sortBy === 'position'" :dir="table.sortDir" @sort="table.toggleSort('position')" />
+          <SortTh v-if="colVisible('department')" label="Подразделение" :active="table.sortBy === 'department'" :dir="table.sortDir" @sort="table.toggleSort('department')" />
+          <SortTh v-if="colVisible('manager')" label="Руководитель" :active="table.sortBy === 'manager'" :dir="table.sortDir" @sort="table.toggleSort('manager')" />
+          <SortTh v-if="colVisible('phoneExt')" label="Вн. номер" :active="table.sortBy === 'phoneExt'" :dir="table.sortDir" @sort="table.toggleSort('phoneExt')" />
+          <SortTh v-if="colVisible('email')" label="Почта" :active="table.sortBy === 'email'" :dir="table.sortDir" @sort="table.toggleSort('email')" />
+          <SortTh v-if="colVisible('workFormat')" label="Формат" :active="table.sortBy === 'workFormat'" :dir="table.sortDir" @sort="table.toggleSort('workFormat')" />
+          <SortTh v-if="colVisible('location')" label="Город" :active="table.sortBy === 'location'" :dir="table.sortDir" @sort="table.toggleSort('location')" />
           <th v-if="auth.can('org.manage')" style="width: 120px"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="e in tableRows" :key="e.id" class="row-click" @click="ui.openEmployee(e.id)">
+        <tr v-for="e in table.items" :key="e.id" class="row-click" @click="ui.openEmployee(e.id)">
           <td><EmployeeAvatar :full-name="e.fullName" :photo-url="e.photoUrl" size="sm" /></td>
           <td style="font-weight: 600; white-space: nowrap">{{ e.fullName }}</td>
-          <td>{{ e.position || '—' }}</td>
-          <td>{{ e.department || '—' }}</td>
-          <td>{{ e.phoneExt || '—' }}</td>
-          <td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis">{{ e.email || '—' }}</td>
-          <td><span v-if="formatTag(e.workFormat)" class="tag" style="font-size: 11px">{{ formatTag(e.workFormat) }}</span><template v-else>—</template></td>
-          <td class="muted">
+          <td v-if="colVisible('position')">{{ e.position || '—' }}</td>
+          <td v-if="colVisible('department')">{{ e.department || '—' }}</td>
+          <td v-if="colVisible('manager')">{{ e.managerName || '—' }}</td>
+          <td v-if="colVisible('phoneExt')">{{ e.phoneExt || '—' }}</td>
+          <td v-if="colVisible('email')" style="max-width: 200px; overflow: hidden; text-overflow: ellipsis">{{ e.email || '—' }}</td>
+          <td v-if="colVisible('workFormat')"><span v-if="formatTag(e.workFormat)" class="tag" style="font-size: 11px">{{ formatTag(e.workFormat) }}</span><template v-else>—</template></td>
+          <td v-if="colVisible('location')" class="muted">
             {{ e.location || '—' }}
             <span v-if="!e.isActive" class="tag" style="margin-left: 4px">скрыт</span>
           </td>
@@ -286,6 +368,36 @@ const formatTag = (value) => {
       </tbody>
     </table>
   </div>
+
+  <TablePagination
+    :total="table.total"
+    :page="table.page"
+    :pages="table.pages"
+    :from="table.from"
+    :to="table.to"
+    :per-page="table.perPage"
+    :loading="table.loading"
+    label="Сотрудников"
+    @page="table.setPage"
+    @per-page="table.setPerPage"
+  />
+
+  <ModalBase v-if="settingsOpen" title="Колонки и вид таблицы" subtitle="Настройки сохраняются в этом браузере" @close="settingsOpen = false">
+    <ViewSettingsPanel
+      :settings="{ density }"
+      :options="{ density: { label: 'Плотность строк', type: 'segmented', choices: [
+        { value: 'normal', label: 'Обычная' },
+        { value: 'compact', label: 'Компактная' },
+      ] } }"
+      :columns="columns"
+      @update:settings="density = $event.density"
+      @update:columns="saveColumns"
+    />
+    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px">
+      <button class="btn" type="button" @click="settingsOpen = false">Готово</button>
+    </div>
+  </ModalBase>
+
   <EmployeeEditModal
     v-if="editTarget"
     :employee="editTarget.id ? editTarget : null"
@@ -312,6 +424,13 @@ const formatTag = (value) => {
 </template>
 
 <style scoped>
+.table-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 8px 0;
+}
+.grid-compact :deep(td),
+.grid-compact :deep(th) { padding-top: 4px; padding-bottom: 4px; }
 .grouping-toggle {
   display: inline-flex;
   align-items: center;

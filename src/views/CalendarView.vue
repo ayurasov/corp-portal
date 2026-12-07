@@ -19,6 +19,7 @@ const events = ref([])
 const birthdays = ref([])
 const addOpen = ref(false)
 const deleteTarget = ref(null)
+const editTarget = ref(null)
 const saving = ref(false)
 const form = ref({})
 
@@ -43,6 +44,17 @@ watch(monthParam, load)
 function shift(delta) {
   cursor.value = new Date(cursor.value.getFullYear(), cursor.value.getMonth() + delta, 1)
 }
+
+const editForm = computed({
+  get: () => (editTarget.value ? {
+    title: editTarget.value.title || '',
+    description: editTarget.value.description || '',
+    startsOn: editTarget.value.startsOn || '',
+    endsOn: editTarget.value.endsOn || '',
+    kind: editTarget.value.kind || 'event',
+  } : { title: '', description: '', startsOn: '', endsOn: '', kind: 'event' }),
+  set: (value) => { if (editTarget.value) Object.assign(editTarget.value, value) },
+})
 
 const days = computed(() => {
   const first = new Date(cursor.value.getFullYear(), cursor.value.getMonth(), 1)
@@ -96,7 +108,31 @@ async function confirmDelete() {
   }
 }
 
+/** Удаление из окна правки: сначала запоминаем событие, потом закрываем окно. */
+function askDeleteEvent() {
+  if (!editTarget.value) return
+  deleteTarget.value = editTarget.value
+  editTarget.value = null
+}
+
+async function saveEdit() {
+  saving.value = true
+  try {
+    await repo.updateCalendarEvent(editTarget.value.id, editForm.value)
+    editTarget.value = null
+    await load()
+    toast.push('Событие обновлено')
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось сохранить', 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
 const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users', vacation: 'clock' }
+
+/** Событие из внешнего источника (vacation-planner) — правке не подлежит. */
+const isExternal = computed(() => Boolean(editTarget.value?.external))
 </script>
 
 <template>
@@ -125,7 +161,7 @@ const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users', vacat
       >
         <div class="cal-daynum">{{ cell.date.getDate() }}</div>
         <div class="cal-items">
-          <div v-for="e in cell.events" :key="e.id" class="cal-event" :class="`kind-${e.kind}`" :title="e.title" @click.stop="e.kind !== 'vacation' && auth.can('news.manage') && (deleteTarget = e)">
+          <div v-for="e in cell.events" :key="e.id" class="cal-event" :class="`kind-${e.kind}`" :title="e.title" @click.stop="auth.can('news.manage') && (editTarget = e)">
             <AppIcon :name="KIND_ICONS[e.kind] || 'calendar'" :size="10" />
             <span class="cal-event-title">{{ e.title }}</span>
           </div>
@@ -144,9 +180,53 @@ const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users', vacat
   </div>
   <div class="muted" style="font-size: 12px; margin-top: 8px">
     Событий за месяц: {{ events.length }} · Дней рождения: {{ birthdays.length }}
-    <template v-if="auth.can('news.manage')"> · клик по дню — добавить событие, клик по событию — удалить</template>
+    <template v-if="auth.can('news.manage')"> · клик по дню — добавить событие, клик по событию — изменить</template>
     <template v-else> · клик по дню рождения — карточка сотрудника</template>
   </div>
+
+  <ModalBase v-if="editTarget" :title="editTarget.title" @close="editTarget = null">
+    <form @submit.prevent="saveEdit">
+      <div v-if="isExternal" class="notice notice-info" style="margin-bottom: 12px">
+        <AppIcon name="info" :size="13" />
+        Событие получено из внешнего источника (модуль «Отпуск») — правка недоступна.
+      </div>
+      <div class="field">
+        <label for="ed-title">Название</label>
+        <input id="ed-title" v-model="editForm.title" class="input" type="text" maxlength="200" required :disabled="isExternal">
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px">
+        <div class="field">
+          <label for="ed-start">Начало</label>
+          <input id="ed-start" v-model="editForm.startsOn" class="input" type="date" required :disabled="isExternal">
+        </div>
+        <div class="field">
+          <label for="ed-end">Окончание</label>
+          <input id="ed-end" v-model="editForm.endsOn" class="input" type="date" :disabled="isExternal">
+        </div>
+      </div>
+      <div class="field">
+        <label for="ed-kind">Тип</label>
+        <select id="ed-kind" v-model="editForm.kind" class="select" :disabled="isExternal">
+          <option value="event">Событие</option>
+          <option value="meeting">Встреча</option>
+          <option value="holiday">Праздник/нерабочий</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="ed-desc">Описание</label>
+        <textarea id="ed-desc" v-model="editForm.description" class="input" rows="3" style="resize: vertical" :disabled="isExternal" />
+      </div>
+      <div style="display: flex; gap: 8px; justify-content: flex-end">
+        <button class="btn" type="button" @click="editTarget = null">{{ isExternal ? 'Закрыть' : 'Отмена' }}</button>
+        <template v-if="!isExternal">
+          <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? 'Сохранение…' : 'Сохранить' }}</button>
+          <button class="btn btn-danger" type="button" @click="askDeleteEvent" :disabled="saving">
+            Удалить
+          </button>
+        </template>
+      </div>
+    </form>
+  </ModalBase>
 
   <ModalBase v-if="addOpen" :title="`Событие ${form.startsOn}`" @close="addOpen = false">
     <form @submit.prevent="save">
@@ -211,5 +291,11 @@ const KIND_ICONS = { event: 'calendar', holiday: 'star', meeting: 'users', vacat
 .cal-event.kind-vacation { background: #e9e2f7; color: #6b46b8; }
 .cal-birthday { background: #fdf3e7; color: #9a5b13; }
 .cal-event-title { overflow: hidden; text-overflow: ellipsis; }
+.notice-info {
+  display: flex; align-items: center; gap: 7px;
+  padding: 8px 10px; border-radius: var(--radius-sm);
+  background: var(--color-bg); color: var(--color-text-muted);
+  font-size: 12.5px; line-height: 1.4;
+}
 @media (max-width: 768px) { .cal-cell { min-height: 64px; } }
 </style>
