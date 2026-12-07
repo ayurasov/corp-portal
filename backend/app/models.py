@@ -151,6 +151,10 @@ class CorrespondenceRecord(db.Model):
     phone = db.Column(db.String(48))
     created_by = db.Column(db.String(80))
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    # Ссылка на справочник контрагентов (v1.5.0). Корреспондент остаётся текстом:
+    # в журнале встречаются названия, которых нет в справочнике, поэтому ссылка
+    # заполняется только при выборе из справочника или точном совпадении.
+    counterparty_id = db.Column(db.Integer, db.ForeignKey("counterparties.id"), index=True)
 
 
 class IntegrationKey(db.Model):
@@ -377,3 +381,111 @@ class DocumentFile(db.Model):
     blob = db.relationship("DocumentBlob", back_populates="files")
     policy = db.relationship("PolicyDocument", backref="files")
     correspondence = db.relationship("CorrespondenceRecord", backref="files")
+
+
+# --- Корпоративные реестры компании (списки старого портала bps-dc) ---
+# Ключ идемпотентности у всех один: source_id — идентификатор элемента
+# SharePoint (item ID). Импорт выполняется скриптом scripts/import_registries.py.
+
+
+class Counterparty(db.Model):
+    """Контрагенты — организации, с которыми ведётся переписка (список List12).
+
+    На источнике заполнены в основном названия; телефон, почта и контактное
+    лицо есть лишь у части записей, поэтому поля контактов — необязательные.
+    """
+
+    __tablename__ = "counterparties"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(db.String(32), unique=True, index=True)
+    name = db.Column(db.String(500), nullable=False, index=True)
+    contact_person = db.Column(db.String(250))
+    phone = db.Column(db.String(64))
+    email = db.Column(db.String(160))
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+
+class SoftwareItem(db.Model):
+    """Совместимое программное обеспечение (список List2).
+
+    Категория и статус — как на источнике: «Совместимо», «Не совместимо»,
+    «Частично совместимо (есть ограничения)», «На проверке», «Новая запись».
+    """
+
+    __tablename__ = "software_items"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(db.String(32), unique=True, index=True)
+    name = db.Column(db.String(250), nullable=False, index=True)
+    category = db.Column(db.String(160), index=True)
+    status = db.Column(db.String(80), index=True)
+    technology = db.Column(db.String(250))
+    links = db.Column(db.Text)            # ссылки на источник, могут идти через запятую
+    notes = db.Column(db.Text)
+    variant = db.Column(db.String(250))
+    version = db.Column(db.String(64))
+    title = db.Column(db.String(250))
+    source_created_at = db.Column(db.DateTime)
+
+
+class ServerNode(db.Model):
+    """Серверная инфраструктура (список List42).
+
+    Внутренний адрес — в поле Title источника, внешний — в отдельном поле.
+    Объёмы памяти и дисков приходят числами с плавающей точкой («96.0000000000000»).
+    """
+
+    __tablename__ = "server_nodes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(db.String(32), unique=True, index=True)
+    internal_ip = db.Column(db.String(64), index=True)
+    external_ip = db.Column(db.String(64))
+    platform = db.Column(db.String(160), index=True)
+    config = db.Column(db.Text)
+    cpu = db.Column(db.Float)
+    ram = db.Column(db.Float)
+    ssd = db.Column(db.Float)
+    hdd = db.Column(db.Float)
+    raid_config = db.Column(db.String(160))
+    purpose = db.Column(db.String(250), index=True)
+    vms = db.Column(db.Text)
+    project = db.Column(db.String(250))
+    comment = db.Column(db.Text)
+    check_note = db.Column(db.String(250))
+    source_created_at = db.Column(db.DateTime)
+
+
+class MediaMention(db.Model):
+    """Контроль СМИ — упоминания компании в прессе (список List7).
+
+    На источнике ссылка и заголовок хранятся в одном поле «URL» через запятую,
+    поэтому при импорте они разносятся по url/source/title.
+    """
+
+    __tablename__ = "media_mentions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(db.String(32), unique=True, index=True)
+    url = db.Column(db.String(500), nullable=False)
+    title = db.Column(db.String(500))
+    source = db.Column(db.String(250))
+    published_at = db.Column(db.Date, index=True)
+    comment = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+
+class DemoStand(db.Model):
+    """Демо-стенды продуктов линейки (список List67)."""
+
+    __tablename__ = "demo_stands"
+
+    id = db.Column(db.Integer, primary_key=True)
+    source_id = db.Column(db.String(32), unique=True, index=True)
+    product = db.Column(db.String(250), nullable=False, index=True)
+    url = db.Column(db.String(500))
+    status = db.Column(db.String(80), index=True)
+    contact = db.Column(db.String(250))
+    reserved_until = db.Column(db.Date)
+    source_created_at = db.Column(db.DateTime)

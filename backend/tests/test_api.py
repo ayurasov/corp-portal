@@ -533,23 +533,28 @@ def test_employee_payload_has_full_fields(client):
 
 
 def test_global_search_groups_and_limits(client):
-    """Фаза 12: глобальный поиск топбара — четыре группы, лимит 5, короткий запрос пуст."""
+    """Фаза 12: глобальный поиск топбара — группы реестров, лимит 5, короткий запрос пуст."""
     import datetime as dt
 
-    from app.models import CorrespondenceRecord
+    from app.models import CorrespondenceRecord, Counterparty, SoftwareItem
 
     _login(client)
     with client.application.app_context():
         _db.session.add(CorrespondenceRecord(
             direction="incoming", reg_number="Вх-9001", reg_date=dt.date(2026, 12, 1),
             correspondent="ООО «Ромашка-поиск»", subject="Письмо о поисковых технологиях"))
+        _db.session.add(Counterparty(name="ООО «Ромашка-поиск»", phone="+7 900 000-00-00"))
+        _db.session.add(SoftwareItem(name="Ромашка-поиск Офис", category="Офисные пакеты",
+                                     status="Совместимо"))
         _db.session.commit()
 
     # короче 2 символов — все группы пустые
     res = client.get("/api/search", query_string={"q": "п"})
     data = res.get_json()
     assert data == {"employees": [], "policies": [], "files": [], "duties": [],
-                    "announcements": [], "correspondence": [], "events": []}
+                    "announcements": [], "correspondence": [], "events": [],
+                    "counterparties": [], "software": [], "infrastructure": [],
+                    "media": [], "stands": []}
 
     # сотрудники: по ФИО, почте, телефону, отделу и должности
     data = client.get("/api/search", query_string={"q": "александров"}).get_json()
@@ -578,6 +583,12 @@ def test_global_search_groups_and_limits(client):
     assert [c["regNumber"] for c in data["correspondence"]] == ["Вх-9001"]
     data = client.get("/api/search", query_string={"q": "Вх-9001"}).get_json()
     assert data["correspondence"]
+
+    # корпоративные реестры (v1.5.0): контрагенты и программное обеспечение
+    data = client.get("/api/search", query_string={"q": "омашка-поиск"}).get_json()
+    assert [c["name"] for c in data["counterparties"]] == ["ООО «Ромашка-поиск»"]
+    assert [s["name"] for s in data["software"]] == ["Ромашка-поиск Офис"]
+    assert data["infrastructure"] == []  # администратор видит всё, но серверов в тесте нет
 
     # без аутентификации — 401 (новый client того же приложения, без сессии)
     anonymous = client.application.test_client()

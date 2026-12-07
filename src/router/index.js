@@ -39,6 +39,41 @@ const routes = [
     component: () => import('../views/DutiesView.vue'),
     meta: { title: 'Функциональные обязанности' },
   },
+  // Корпоративные реестры компании (v1.5.0)
+  {
+    path: '/counterparties',
+    name: 'counterparties',
+    component: () => import('../views/CounterpartiesView.vue'),
+    meta: { title: 'Контрагенты' },
+  },
+  {
+    path: '/software',
+    name: 'software',
+    component: () => import('../views/SoftwareView.vue'),
+    meta: { title: 'Программное обеспечение' },
+  },
+  {
+    path: '/infrastructure',
+    name: 'infrastructure',
+    component: () => import('../views/InfrastructureView.vue'),
+    meta: {
+      title: 'Инфраструктура',
+      // Реестр серверов открыт только с отдельным полномочием
+      requiresCapability: ['infra.view'],
+    },
+  },
+  {
+    path: '/media',
+    name: 'media',
+    component: () => import('../views/MediaView.vue'),
+    meta: { title: 'Контроль СМИ' },
+  },
+  {
+    path: '/stands',
+    name: 'stands',
+    component: () => import('../views/StandsView.vue'),
+    meta: { title: 'Демо-стенды' },
+  },
   {
     path: '/documents',
     name: 'documents',

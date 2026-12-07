@@ -67,7 +67,30 @@ const sections = [
       { name: 'settings', label: 'Настройки', icon: 'settings' },
     ],
   },
+  {
+    // Реестры компании: контрагенты, ПО, инфраструктура, СМИ, демо-стенды
+    title: 'Справочники',
+    items: [
+      { name: 'counterparties', label: 'Контрагенты', icon: 'briefcase' },
+      { name: 'software', label: 'Программное обеспечение', icon: 'package' },
+      // Инфраструктура открыта только с полномочием infra.view
+      { name: 'infrastructure', label: 'Инфраструктура', icon: 'server', capability: 'infra.view' },
+      { name: 'media', label: 'Контроль СМИ', icon: 'megaphone' },
+      { name: 'stands', label: 'Демо-стенды', icon: 'monitor' },
+    ],
+  },
 ]
+
+/**
+ * Пункты меню, доступные пользователю: у пункта может быть полномочие
+ * (capability) — тогда он показывается только тем, кто его имеет.
+ */
+const visibleSections = computed(() => sections
+  .map((section) => ({
+    ...section,
+    items: section.items.filter((item) => !item.capability || auth.can(item.capability)),
+  }))
+  .filter((section) => section.items.length))
 
 const adminItems = [
   // Иконка «щит» — чтобы не путать с пользовательскими настройками
@@ -93,7 +116,7 @@ const adminItems = [
     </div>
 
     <nav class="scroll-thin">
-      <template v-for="section in sections" :key="section.title">
+      <template v-for="section in visibleSections" :key="section.title">
         <div class="nav-section-title">{{ section.title }}</div>
         <!-- Активный пункт подсвечивается классом router-link-active (глубокие
              ссылки ?employee= не сбивают подсветку) -->

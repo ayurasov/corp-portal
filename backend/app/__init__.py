@@ -59,6 +59,7 @@ def _register_blueprints(app: Flask) -> None:
     from app.notifications import notifications_bp
     from app.portal import portal_bp
     from app.preferences import preferences_bp
+    from app.registries import registries_bp
     from app.settings import settings_bp
     from app.setup import setup_bp
     from app.users import users_bp
@@ -75,6 +76,7 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(setup_bp)
     app.register_blueprint(preferences_bp)
     app.register_blueprint(history_bp)
+    app.register_blueprint(registries_bp)
 
 
 def _register_error_handlers(app: Flask) -> None:

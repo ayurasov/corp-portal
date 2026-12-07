@@ -9,6 +9,7 @@ import SettingsTab from '../components/admin/SettingsTab.vue'
 import StructureTab from '../components/admin/StructureTab.vue'
 import IntegrationsTab from '../components/admin/IntegrationsTab.vue'
 import AuditTab from '../components/admin/AuditTab.vue'
+import HealthTab from '../components/admin/HealthTab.vue'
 import { useAuthStore } from '../stores/authStore'
 
 const auth = useAuthStore()
@@ -23,6 +24,7 @@ const tabs = computed(() => [
   { id: 'settings', label: 'Настройки', icon: 'settings', capability: 'settings.manage' },
   { id: 'integrations', label: 'Интеграции', icon: 'link', capability: 'integrations.manage' },
   { id: 'audit', label: 'Аудит', icon: 'history', capability: 'audit.view' },
+  { id: 'health', label: 'Состояние', icon: 'info', capability: 'health.view' },
 ].filter((t) => auth.can(t.capability)))
 
 const active = ref(tabs.value[0]?.id || 'users')
@@ -70,4 +72,5 @@ function select(id) {
   <SettingsTab v-else-if="active === 'settings'" />
   <IntegrationsTab v-else-if="active === 'integrations'" />
   <AuditTab v-else-if="active === 'audit'" />
+  <HealthTab v-else-if="active === 'health'" />
 </template>

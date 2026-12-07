@@ -7,6 +7,7 @@ import { useRoute } from 'vue-router'
 import AppIcon from '../components/common/AppIcon.vue'
 import ContextMenu from '../components/common/ContextMenu.vue'
 import CorrespondenceEditModal from '../components/correspondence/CorrespondenceEditModal.vue'
+import CounterpartyPicker from '../components/common/CounterpartyPicker.vue'
 import IdentifierChip from '../components/common/IdentifierChip.vue'
 import FilePreviewModal from '../components/common/FilePreviewModal.vue'
 import SortTh from '../components/common/SortTh.vue'
@@ -148,6 +149,7 @@ async function openRegister() {
     regNumber: '',
     regDate: new Date().toISOString().slice(0, 10),
     correspondent: '',
+    counterpartyId: null,
     counterpartyPerson: '',
     subject: '',
     docNumber: '',
@@ -288,7 +290,17 @@ async function confirmDelete() {
       </div>
       <div class="info-item">
         <AppIcon class="info-icon" name="building" :size="16" />
-        <div><div class="info-label">{{ detail.direction === 'incoming' ? 'От кого' : 'Кому' }}</div><div class="info-value">{{ detail.correspondent }}</div></div>
+        <div>
+          <div class="info-label">{{ detail.direction === 'incoming' ? 'От кого' : 'Кому' }}</div>
+          <div class="info-value">{{ detail.correspondent }}</div>
+          <router-link
+            v-if="detail.counterpartyId"
+            :to="{ name: 'counterparties', query: { q: detail.correspondent } }"
+            style="display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 12px"
+          >
+            <AppIcon name="link" :size="12" /> Открыть в справочнике контрагентов
+          </router-link>
+        </div>
       </div>
       <div v-if="detail.counterpartyPerson" class="info-item">
         <AppIcon class="info-icon" name="user" :size="16" />
@@ -381,8 +393,13 @@ async function confirmDelete() {
           <input v-model="form.regDate" class="input" type="date" required>
         </div>
         <div class="field">
-          <label>Корреспондент (организация)</label>
-          <input v-model="form.correspondent" class="input" type="text" required>
+          <label for="reg-correspondent">Корреспондент (организация)</label>
+          <CounterpartyPicker
+            input-id="reg-correspondent"
+            v-model="form.correspondent"
+            v-model:counterparty-id="form.counterpartyId"
+            required
+          />
         </div>
         <div class="field">
           <label>{{ form.direction === 'incoming' ? 'Автор письма' : 'Получатель' }}</label>

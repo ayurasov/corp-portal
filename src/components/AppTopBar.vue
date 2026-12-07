@@ -68,10 +68,14 @@ watch(query, (value) => {
 const hasResults = computed(() => {
   const r = searchResults.value
   if (!r) return false
-  return Boolean(
-    r.employees.length || r.policies.length || r.files.length || r.duties.length
-    || r.announcements.length || r.correspondence.length || r.events.length,
-  )
+  // Группы поиска: старые реестры и корпоративные реестры v1.5.0.
+  // Ключей может не быть (старый бэкенд) — тогда группа считается пустой.
+  const groups = [
+    'employees', 'policies', 'files', 'duties', 'announcements',
+    'correspondence', 'events', 'counterparties', 'software',
+    'infrastructure', 'media', 'stands',
+  ]
+  return groups.some((key) => (r[key] || []).length > 0)
 })
 
 /** Выпадающий список поиска раскрыт, пока поле в фокусе и в нём есть текст */
@@ -317,6 +321,94 @@ onBeforeUnmount(() => {
               <div style="min-width: 0">
                 <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ c.correspondent }}</div>
                 <div class="muted search-ellipsis" style="font-size: 12px">{{ c.regNumber }} от {{ c.regDate }}{{ c.subject ? ` — ${c.subject}` : '' }}</div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.counterparties?.length">
+            <div class="search-group-title">Контрагенты</div>
+            <button
+              v-for="c in searchResults.counterparties"
+              :key="`cp${c.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('counterparties', c.name)"
+            >
+              <AppIcon name="briefcase" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ c.name }}</div>
+                <div v-if="c.contactPerson || c.phone" class="muted search-ellipsis" style="font-size: 12px">
+                  {{ [c.contactPerson, c.phone].filter(Boolean).join(' · ') }}
+                </div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.software?.length">
+            <div class="search-group-title">Программное обеспечение</div>
+            <button
+              v-for="s in searchResults.software"
+              :key="`sw${s.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('software', s.name)"
+            >
+              <AppIcon name="package" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ s.name }}</div>
+                <div class="muted search-ellipsis" style="font-size: 12px">
+                  {{ [s.category, s.status].filter(Boolean).join(' · ') }}
+                </div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.infrastructure?.length">
+            <div class="search-group-title">Инфраструктура</div>
+            <button
+              v-for="n in searchResults.infrastructure"
+              :key="`srv${n.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('infrastructure', n.internalIp || n.purpose)"
+            >
+              <AppIcon name="server" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ n.internalIp || 'Сервер' }}</div>
+                <div class="muted search-ellipsis" style="font-size: 12px">
+                  {{ [n.purpose, n.platform].filter(Boolean).join(' · ') }}
+                </div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.media?.length">
+            <div class="search-group-title">Контроль СМИ</div>
+            <button
+              v-for="m in searchResults.media"
+              :key="`md${m.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('media', m.title || m.source)"
+            >
+              <AppIcon name="megaphone" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ m.title || m.url }}</div>
+                <div class="muted search-ellipsis" style="font-size: 12px">
+                  {{ [m.source, m.publishedAt].filter(Boolean).join(' · ') }}
+                </div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.stands?.length">
+            <div class="search-group-title">Демо-стенды</div>
+            <button
+              v-for="s in searchResults.stands"
+              :key="`st${s.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('stands', s.product)"
+            >
+              <AppIcon name="monitor" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ s.product }}</div>
+                <div class="muted search-ellipsis" style="font-size: 12px">{{ s.status || '—' }}</div>
               </div>
             </button>
           </template>

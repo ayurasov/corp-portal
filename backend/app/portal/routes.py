@@ -285,7 +285,9 @@ def global_search():
 
     q = normalize_like(request.args.get("q"))
     empty = jsonify(employees=[], policies=[], files=[], duties=[],
-                    announcements=[], correspondence=[], events=[])
+                    announcements=[], correspondence=[], events=[],
+                    counterparties=[], software=[], infrastructure=[],
+                    media=[], stands=[])
     if len(normalize_text(request.args.get("q"))) < 2:
         return empty
     like = f"%{q}%"
@@ -345,6 +347,48 @@ def global_search():
                           CalendarEvent.description.ilike(like)))
               .order_by(CalendarEvent.starts_on).limit(5).all())
 
+    # --- Корпоративные реестры (v1.5.0) ---
+    from app.models import (Counterparty, DemoStand, MediaMention, ServerNode,
+                            SoftwareItem)
+    from app.services.permission_service import user_has_capability
+
+    counterparties = (Counterparty.query
+                      .filter(or_(Counterparty.name.ilike(like),
+                                  Counterparty.contact_person.ilike(like),
+                                  Counterparty.phone.ilike(like),
+                                  Counterparty.email.ilike(like)))
+                      .order_by(Counterparty.name).limit(5).all())
+
+    software = (SoftwareItem.query
+                .filter(or_(SoftwareItem.name.ilike(like),
+                            SoftwareItem.category.ilike(like),
+                            SoftwareItem.technology.ilike(like)))
+                .order_by(SoftwareItem.name).limit(5).all())
+
+    # Инфраструктура содержит адреса серверов — только по полномочию infra.view.
+    infrastructure = []
+    if user_has_capability(user, "infra.view"):
+        infrastructure = (ServerNode.query
+                          .filter(or_(ServerNode.internal_ip.ilike(like),
+                                      ServerNode.external_ip.ilike(like),
+                                      ServerNode.purpose.ilike(like),
+                                      ServerNode.platform.ilike(like),
+                                      ServerNode.vms.ilike(like)))
+                          .order_by(ServerNode.internal_ip).limit(5).all())
+
+    media = (MediaMention.query
+             .filter(or_(MediaMention.title.ilike(like),
+                         MediaMention.source.ilike(like),
+                         MediaMention.url.ilike(like),
+                         MediaMention.comment.ilike(like)))
+             .order_by(MediaMention.published_at.desc().nulls_last()).limit(5).all())
+
+    stands = (DemoStand.query
+              .filter(or_(DemoStand.product.ilike(like),
+                          DemoStand.contact.ilike(like),
+                          DemoStand.url.ilike(like)))
+              .order_by(DemoStand.product).limit(5).all())
+
     return jsonify(
         employees=[{"id": e.id, "fullName": e.full_name,
                     "position": e.position.name if e.position else None,
@@ -367,6 +411,21 @@ def global_search():
         events=[{"id": ev.id, "title": ev.title, "kind": ev.kind,
                  "startsOn": ev.starts_on.isoformat()}
                 for ev in events],
+        counterparties=[{"id": c.id, "name": c.name,
+                         "contactPerson": c.contact_person, "phone": c.phone}
+                        for c in counterparties],
+        software=[{"id": s.id, "name": s.name, "category": s.category,
+                   "status": s.status}
+                  for s in software],
+        infrastructure=[{"id": n.id, "internalIp": n.internal_ip,
+                         "purpose": n.purpose, "platform": n.platform}
+                        for n in infrastructure],
+        media=[{"id": m.id, "title": m.title, "source": m.source, "url": m.url,
+                "publishedAt": m.published_at.isoformat() if m.published_at else None}
+               for m in media],
+        stands=[{"id": s.id, "product": s.product, "status": s.status,
+                 "url": s.url}
+                for s in stands],
     )
 
 

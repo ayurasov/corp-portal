@@ -1,0 +1,245 @@
+<script setup>
+/** Реестр контроля СМИ: упоминания компании в публикациях.
+ * Фильтры по датам публикации, сортировка и постраничная выдача — на сервере. */
+import { ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+
+import AppIcon from '../components/common/AppIcon.vue'
+import SortTh from '../components/common/SortTh.vue'
+import TablePagination from '../components/common/TablePagination.vue'
+import ConfirmModal from '../components/common/ConfirmModal.vue'
+import EmptyState from '../components/common/EmptyState.vue'
+import RegistryCardModal from '../components/common/RegistryCardModal.vue'
+import { useAuthStore } from '../stores/authStore'
+import { useToastStore } from '../stores/toastStore'
+import { repo } from '../repositories'
+import { useRegistryTable } from '../composables/useRegistryTable'
+import { formatDate } from '../utils/formatters'
+
+const auth = useAuthStore()
+const toast = useToastStore()
+const route = useRoute()
+// Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=)
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const from = ref('')
+const to = ref('')
+const cardItem = ref(null)
+const cardMode = ref('view')
+const cardOpen = ref(false)
+const deleteTarget = ref(null)
+
+/** Поля карточки публикации. */
+const FIELDS = [
+  { key: 'publishedAt', label: 'Дата публикации', type: 'date' },
+  { key: 'source', label: 'Источник', type: 'text' },
+  { key: 'title', label: 'Заголовок', type: 'text', required: true },
+  { key: 'url', label: 'Ссылка на публикацию', type: 'link' },
+  { key: 'comment', label: 'Комментарий', type: 'textarea' },
+  { key: 'createdAt', label: 'Добавлено в реестр', type: 'date', viewOnly: true },
+]
+
+// сортировка и постраничная выдача — на сервере; по умолчанию — свежие публикации
+const table = useRegistryTable({
+  fetcher: (params) => repo.media(params),
+  sortKey: 'publishedAt',
+  sortDir: 'desc',
+  buildParams: (state) => ({
+    q: q.value || undefined,
+    from: from.value || undefined,
+    to: to.value || undefined,
+    ...state,
+  }),
+})
+
+watch([q, from, to], () => {
+  table.page = 1
+  table.load()
+})
+
+function openCard(item, mode = 'view') {
+  cardItem.value = item
+  cardMode.value = mode
+  cardOpen.value = true
+}
+
+function closeCard() {
+  cardOpen.value = false
+  cardItem.value = null
+}
+
+function askDelete(item) {
+  deleteTarget.value = item
+  closeCard()
+}
+
+async function confirmDelete() {
+  const id = deleteTarget.value.id
+  const title = deleteTarget.value.title
+  deleteTarget.value = null
+  try {
+    await repo.deleteMedia(id)
+    await table.reload()
+    toast.push(`«${title}» удалён из реестра СМИ`)
+  } catch (e) {
+    toast.push(e.payload?.message || 'Не удалось удалить', 'error')
+  }
+}
+</script>
+
+<template>
+  <div class="view-header">
+    <div>
+      <h2>Контроль СМИ</h2>
+      <div class="view-subtitle">Упоминания компании в публикациях: источник, дата и ссылка</div>
+    </div>
+    <button
+      v-if="auth.can('registries.manage')"
+      class="btn btn-primary"
+      type="button"
+      @click="openCard(null, 'create')"
+    >
+      <AppIcon name="plus" :size="14" /> Добавить
+    </button>
+  </div>
+
+  <div class="toolbar">
+    <div style="position: relative">
+      <AppIcon
+        name="search"
+        :size="14"
+        style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none"
+      />
+      <input
+        v-model="q"
+        class="input"
+        style="min-width: 240px; padding-left: 30px"
+        type="search"
+        placeholder="Поиск по заголовку, источнику…"
+      >
+    </div>
+    <label class="date-filter">
+      <span>С</span>
+      <input v-model="from" class="input" type="date" aria-label="Публикации с даты">
+    </label>
+    <label class="date-filter">
+      <span>По</span>
+      <input v-model="to" class="input" type="date" aria-label="Публикации по дату">
+    </label>
+    <span v-if="table.loading" class="muted" style="font-size: 12.5px">Загрузка…</span>
+    <span class="muted" style="font-size: 12.5px">записей: {{ table.total }}</span>
+  </div>
+
+  <div class="card" style="padding: 0; overflow-x: auto">
+    <table class="grid">
+      <thead>
+        <tr>
+          <SortTh
+            label="Дата"
+            :active="table.sortBy === 'publishedAt'"
+            :dir="table.sortDir"
+            @sort="table.toggleSort('publishedAt')"
+          />
+          <th>Источник</th>
+          <SortTh
+            label="Заголовок"
+            :active="table.sortBy === 'title'"
+            :dir="table.sortDir"
+            @sort="table.toggleSort('title')"
+          />
+          <th>Комментарий</th>
+          <th v-if="auth.can('registries.manage')" style="width: 88px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="m in table.items" :key="m.id" class="row-click" @click="openCard(m)">
+          <td style="white-space: nowrap">{{ formatDate(m.publishedAt) }}</td>
+          <td>{{ m.source || '—' }}</td>
+          <td>
+            <a
+              v-if="m.url"
+              :href="m.url"
+              class="ext-link"
+              target="_blank"
+              rel="noopener noreferrer"
+              @click.stop
+            >
+              {{ m.title || m.url }} <AppIcon name="external" :size="12" />
+            </a>
+            <span v-else>{{ m.title || '—' }}</span>
+          </td>
+          <td class="muted">{{ m.comment || '—' }}</td>
+          <td v-if="auth.can('registries.manage')" style="white-space: nowrap; text-align: right">
+            <button class="btn btn-sm" type="button" title="Изменить" @click.stop="openCard(m, 'edit')">
+              <AppIcon name="edit" :size="13" />
+            </button>
+            <button class="btn btn-sm btn-danger" type="button" title="Удалить" @click.stop="askDelete(m)">
+              <AppIcon name="trash" :size="13" />
+            </button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <EmptyState v-if="table.isEmpty" icon="megaphone" title="Ничего не найдено" hint="Измените условия поиска" />
+  </div>
+
+  <TablePagination
+    :total="table.total"
+    :page="table.page"
+    :pages="table.pages"
+    :from="table.from"
+    :to="table.to"
+    :per-page="table.perPage"
+    :loading="table.loading"
+    label="Публикаций"
+    @page="table.setPage"
+    @per-page="table.setPerPage"
+  />
+
+  <RegistryCardModal
+    v-if="cardOpen"
+    entity="media"
+    :fields="FIELDS"
+    :values="cardItem"
+    :initial-mode="cardMode"
+    :can-manage="auth.can('registries.manage')"
+    :title="cardMode === 'create' ? 'Новая публикация' : (cardItem ? cardItem.title : '')"
+    create-message="Публикация добавлена"
+    update-message="Публикация обновлена"
+    @close="closeCard"
+    @saved="table.reload()"
+    @delete="askDelete(cardItem)"
+  />
+
+  <ConfirmModal
+    v-if="deleteTarget"
+    title="Удалить публикацию?"
+    :message="`«${deleteTarget.title}» будет удалена из реестра контроля СМИ.`"
+    confirm-text="Удалить"
+    danger
+    @confirm="confirmDelete"
+    @cancel="deleteTarget = null"
+  />
+</template>
+
+<style scoped>
+/* Фильтр по датам публикации */
+.date-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+.date-filter .input { min-width: 150px; }
+/* Заголовок публикации — внешняя ссылка */
+.ext-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-primary-dark);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

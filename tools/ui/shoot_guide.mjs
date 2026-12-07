@@ -54,8 +54,18 @@ await page.screenshot({ path: `${OUT}/search.png` })
 save('search')
 console.log('✓ search')
 
+// Корпоративные реестры (v1.5.0)
+await shot('/counterparties', 'counterparties', { wait: 1500 })
+await shot('/software', 'software', { wait: 1500 })
+await shot('/infrastructure', 'infrastructure', { wait: 1500 })
+await shot('/media', 'media', { wait: 1500 })
+await shot('/stands', 'stands', { wait: 1500 })
+
 // Администрирование: вкладка пользователей (фильтры, сводка, экспорт/импорт)
 await shot('/admin?tab=users', 'admin-users', { wait: 1500 })
+
+// Администрирование: состояние системы
+await shot('/admin?tab=health', 'health', { wait: 1500 })
 
 // Настройки пользователя: тема, плотность, размер страницы
 await shot('/settings', 'settings', { wait: 1200 })

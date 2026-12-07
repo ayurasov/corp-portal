@@ -30,6 +30,18 @@ export function formatSize(bytes) {
 }
 
 /**
+ * Целое число без дробной части: 6, 96, 2120.
+ * Характеристики сервера приходят числами (6 ядер, 96 ГБ, 2120 ГБ) —
+ * дробная часть в реестре инфраструктуры не нужна.
+ */
+export function formatInteger(value) {
+  if (value === null || value === undefined || value === '') return '—'
+  const num = Number(value)
+  if (!Number.isFinite(num)) return String(value)
+  return String(Math.round(num))
+}
+
+/**
  * Русское склонение числительных: plural(1, 'минуту', 'минуты', 'минут')
  * вернёт «минуту», plural(2, ...) — «минуты», plural(5, ...) — «минут».
  */

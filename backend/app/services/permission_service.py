@@ -19,6 +19,8 @@ CAPABILITIES = (
     "news.manage",            # извещения
     "documents.manage",       # загрузка/удаление документов
     "correspondence.manage",  # журнал корреспонденции
+    "registries.manage",      # корпоративные реестры: контрагенты, ПО, СМИ, стенды
+    "infra.view",             # серверная инфраструктура: чтение
     "integrations.manage",
     "audit.view",             # журнал аудита: кто что менял
     "health.view",            # состояние системы
@@ -32,6 +34,8 @@ CAPABILITY_LABELS = {
     "news.manage": "Извещения",
     "documents.manage": "Документы",
     "correspondence.manage": "Корреспонденция",
+    "registries.manage": "Корпоративные реестры",
+    "infra.view": "Серверная инфраструктура",
     "integrations.manage": "Интеграции",
     "audit.view": "Журнал аудита",
     "health.view": "Состояние системы",

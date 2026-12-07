@@ -7,7 +7,8 @@
 import { http, setCsrfToken } from './http/apiClient'
 import { buildApiUrl, resolveApiBaseUrl } from '../config/apiBaseUrl'
 import {
-  mockAnnouncements, mockDirectories, mockDocuments, mockDuties, mockEmployees, mockPolicies, mockUser,
+  mockAnnouncements, mockCounterparties, mockDirectories, mockDocuments, mockDuties, mockEmployees,
+  mockInfrastructure, mockMedia, mockPolicies, mockSoftware, mockStands, mockUser,
 } from './mock/mockData'
 
 const MODE = import.meta.env.VITE_API_MODE || 'http'
@@ -66,6 +67,61 @@ function buildCsvUrl(path, params = {}) {
   const query = search.toString()
   const base = buildApiUrl(resolveApiBaseUrl(), path)
   return query ? `${base}?${query}` : base
+}
+
+/**
+ * Рабочие копии данных реестров для mock-режима: правки, сделанные в разделе,
+ * живут до перезагрузки страницы (в http-режиме запись уходит на сервер).
+ */
+const mockRegistry = {
+  counterparties: mockCounterparties.map((item) => ({ ...item })),
+  software: mockSoftware.map((item) => ({ ...item })),
+  infrastructure: mockInfrastructure.map((item) => ({ ...item })),
+  media: mockMedia.map((item) => ({ ...item })),
+  stands: mockStands.map((item) => ({ ...item })),
+}
+
+/** Следующий свободный идентификатор записи в mock-реестре. */
+function nextMockId(items) {
+  return items.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1
+}
+
+/** Ошибка mock-режима в том же формате, что отдаёт сервер: {error, message}. */
+function mockError(code, message) {
+  const error = new Error(message)
+  error.payload = { error: code, message }
+  return error
+}
+
+/** Поиск подстроки по перечисленным полям записи. */
+function matchMock(items, q, keys) {
+  const query = String(q || '').trim().toLowerCase()
+  if (!query) return items
+  return items.filter((item) => keys.some((key) => String(item[key] ?? '').toLowerCase().includes(query)))
+}
+
+/** Сортировка mock-выборки по полю: направление asc | desc. */
+function sortMock(items, key, dir = 'asc') {
+  const sign = dir === 'desc' ? -1 : 1
+  return [...items].sort((a, b) => {
+    const left = a[key]
+    const right = b[key]
+    if (typeof left === 'number' && typeof right === 'number') return (left - right) * sign
+    return String(left ?? '').localeCompare(String(right ?? ''), 'ru') * sign
+  })
+}
+
+/** Счётчики значений поля для быстрых фильтров: [{value, count}]. */
+function facetMock(items, key) {
+  const counts = new Map()
+  for (const item of items) {
+    const value = item[key]
+    if (value === undefined || value === null || value === '') continue
+    counts.set(value, (counts.get(value) || 0) + 1)
+  }
+  return [...counts.entries()]
+    .map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count || String(a.value).localeCompare(String(b.value), 'ru'))
 }
 
 const mockRepo = {
@@ -209,6 +265,170 @@ const mockRepo = {
     }
     return paginateMock(items, params)
   },
+  /* Реестры компании (v1.5.0): контрагенты, ПО, инфраструктура, СМИ, стенды. */
+  async counterparties(params = {}) {
+    await delay()
+    let items = matchMock(mockRegistry.counterparties, params.q, ['name', 'contactPerson', 'phone', 'email'])
+    // hasContacts=1 — только записи с телефоном или почтой
+    if (params.hasContacts) items = items.filter((c) => c.phone || c.email)
+    return paginateMock(sortMock(items, params.sort || 'name', params.dir), params)
+  },
+  async createCounterparty(payload = {}) {
+    await delay()
+    const item = {
+      id: nextMockId(mockRegistry.counterparties),
+      sourceId: null,
+      createdAt: new Date().toISOString(),
+      ...payload,
+    }
+    mockRegistry.counterparties.unshift(item)
+    return { item }
+  },
+  async updateCounterparty(id, payload = {}) {
+    await delay()
+    const item = mockRegistry.counterparties.find((c) => c.id === id)
+    if (!item) throw mockError('not_found', 'Контрагент не найден')
+    Object.assign(item, payload)
+    return { item }
+  },
+  async deleteCounterparty(id) {
+    await delay()
+    mockRegistry.counterparties = mockRegistry.counterparties.filter((c) => c.id !== id)
+    return { ok: true }
+  },
+  async software(params = {}) {
+    await delay()
+    const base = matchMock(mockRegistry.software, params.q, ['name', 'category', 'status', 'technology', 'notes', 'title'])
+    let items = base
+    if (params.category) items = items.filter((s) => s.category === params.category)
+    if (params.status) items = items.filter((s) => s.status === params.status)
+    const facets = {
+      category: facetMock(params.status ? base.filter((s) => s.status === params.status) : base, 'category'),
+      status: facetMock(params.category ? base.filter((s) => s.category === params.category) : base, 'status'),
+    }
+    return { ...paginateMock(sortMock(items, params.sort || 'name', params.dir), params), facets }
+  },
+  async createSoftware(payload = {}) {
+    await delay()
+    const item = {
+      id: nextMockId(mockRegistry.software),
+      sourceId: null,
+      createdAt: new Date().toISOString(),
+      ...payload,
+    }
+    mockRegistry.software.unshift(item)
+    return { item }
+  },
+  async updateSoftware(id, payload = {}) {
+    await delay()
+    const item = mockRegistry.software.find((s) => s.id === id)
+    if (!item) throw mockError('not_found', 'Запись ПО не найдена')
+    Object.assign(item, payload)
+    return { item }
+  },
+  async deleteSoftware(id) {
+    await delay()
+    mockRegistry.software = mockRegistry.software.filter((s) => s.id !== id)
+    return { ok: true }
+  },
+  async infrastructure(params = {}) {
+    await delay()
+    const base = matchMock(mockRegistry.infrastructure, params.q,
+      ['internalIp', 'externalIp', 'purpose', 'platform', 'project', 'comment', 'config'])
+    let items = base
+    if (params.purpose) items = items.filter((i) => i.purpose === params.purpose)
+    if (params.platform) items = items.filter((i) => i.platform === params.platform)
+    const facets = {
+      purpose: facetMock(params.platform ? base.filter((i) => i.platform === params.platform) : base, 'purpose'),
+      platform: facetMock(params.purpose ? base.filter((i) => i.purpose === params.purpose) : base, 'platform'),
+    }
+    return { ...paginateMock(sortMock(items, params.sort || 'internalIp', params.dir), params), facets }
+  },
+  async createInfrastructure(payload = {}) {
+    await delay()
+    const item = {
+      id: nextMockId(mockRegistry.infrastructure),
+      sourceId: null,
+      createdAt: new Date().toISOString(),
+      ...payload,
+    }
+    mockRegistry.infrastructure.unshift(item)
+    return { item }
+  },
+  async updateInfrastructure(id, payload = {}) {
+    await delay()
+    const item = mockRegistry.infrastructure.find((i) => i.id === id)
+    if (!item) throw mockError('not_found', 'Сервер не найден')
+    Object.assign(item, payload)
+    return { item }
+  },
+  async deleteInfrastructure(id) {
+    await delay()
+    mockRegistry.infrastructure = mockRegistry.infrastructure.filter((i) => i.id !== id)
+    return { ok: true }
+  },
+  async media(params = {}) {
+    await delay()
+    let items = matchMock(mockRegistry.media, params.q, ['title', 'source', 'comment'])
+    // from/to — даты в формате ISO; граница дня включительная
+    if (params.from) items = items.filter((m) => m.publishedAt && m.publishedAt >= params.from)
+    if (params.to) items = items.filter((m) => m.publishedAt && m.publishedAt <= `${params.to}T23:59:59`)
+    return paginateMock(sortMock(items, params.sort || 'publishedAt', params.dir || 'desc'), params)
+  },
+  async createMedia(payload = {}) {
+    await delay()
+    const item = {
+      id: nextMockId(mockRegistry.media),
+      sourceId: null,
+      createdAt: new Date().toISOString(),
+      ...payload,
+    }
+    mockRegistry.media.unshift(item)
+    return { item }
+  },
+  async updateMedia(id, payload = {}) {
+    await delay()
+    const item = mockRegistry.media.find((m) => m.id === id)
+    if (!item) throw mockError('not_found', 'Публикация не найдена')
+    Object.assign(item, payload)
+    return { item }
+  },
+  async deleteMedia(id) {
+    await delay()
+    mockRegistry.media = mockRegistry.media.filter((m) => m.id !== id)
+    return { ok: true }
+  },
+  async stands(params = {}) {
+    await delay()
+    const base = matchMock(mockRegistry.stands, params.q, ['product', 'status', 'contact'])
+    let items = base
+    if (params.status) items = items.filter((s) => s.status === params.status)
+    const facets = { status: facetMock(base, 'status') }
+    return { ...paginateMock(sortMock(items, params.sort || 'product', params.dir), params), facets }
+  },
+  async createStand(payload = {}) {
+    await delay()
+    const item = {
+      id: nextMockId(mockRegistry.stands),
+      sourceId: null,
+      createdAt: new Date().toISOString(),
+      ...payload,
+    }
+    mockRegistry.stands.unshift(item)
+    return { item }
+  },
+  async updateStand(id, payload = {}) {
+    await delay()
+    const item = mockRegistry.stands.find((s) => s.id === id)
+    if (!item) throw mockError('not_found', 'Стенд не найден')
+    Object.assign(item, payload)
+    return { item }
+  },
+  async deleteStand(id) {
+    await delay()
+    mockRegistry.stands = mockRegistry.stands.filter((s) => s.id !== id)
+    return { ok: true }
+  },
   async directories() {
     await delay()
     return mockDirectories
@@ -250,6 +470,21 @@ const mockRepo = {
   usersExportUrl: (params) => buildUsersExportUrl(params),
   /** Ссылка на CSV-выгрузку журнала аудита (фильтр по действию). */
   auditExportUrl: (params) => buildAuditExportUrl(params),
+  /** Состояние системы — в mock-режиме все проверки успешны. */
+  async systemHealth() {
+    await delay()
+    return {
+      status: 'ok',
+      version: '1.5.0',
+      checks: [
+        { name: 'database', ok: true, detail: 'База данных отвечает' },
+        { name: 'database_response_time', ok: true, detail: '0 мс (порог 1000 мс)' },
+        { name: 'migrations', ok: true, detail: 'Версия схемы: актуальная' },
+        { name: 'tables', ok: true, detail: 'Все обязательные таблицы на месте' },
+        { name: 'disk_space', ok: true, detail: 'Свободно достаточно (порог 1 ГБ)' },
+      ],
+    }
+  },
   async settingsPublic() {
     await delay()
     return { orgName: 'Компания' }
@@ -295,6 +530,27 @@ const httpRepo = {
   createDuty: (payload) => http.post('/duties', payload),
   updateDuty: (id, payload) => http.patch(`/duties/${id}`, payload),
   deleteDuty: (id) => http.delete(`/duties/${id}`),
+  /* Реестры компании (v1.5.0): контрагенты, ПО, инфраструктура, СМИ, стенды. */
+  counterparties: (params) => http.get('/counterparties', params),
+  createCounterparty: (payload) => http.post('/counterparties', payload),
+  updateCounterparty: (id, payload) => http.patch(`/counterparties/${id}`, payload),
+  deleteCounterparty: (id) => http.delete(`/counterparties/${id}`),
+  software: (params) => http.get('/software', params),
+  createSoftware: (payload) => http.post('/software', payload),
+  updateSoftware: (id, payload) => http.patch(`/software/${id}`, payload),
+  deleteSoftware: (id) => http.delete(`/software/${id}`),
+  infrastructure: (params) => http.get('/infrastructure', params),
+  createInfrastructure: (payload) => http.post('/infrastructure', payload),
+  updateInfrastructure: (id, payload) => http.patch(`/infrastructure/${id}`, payload),
+  deleteInfrastructure: (id) => http.delete(`/infrastructure/${id}`),
+  media: (params) => http.get('/media', params),
+  createMedia: (payload) => http.post('/media', payload),
+  updateMedia: (id, payload) => http.patch(`/media/${id}`, payload),
+  deleteMedia: (id) => http.delete(`/media/${id}`),
+  stands: (params) => http.get('/stands', params),
+  createStand: (payload) => http.post('/stands', payload),
+  updateStand: (id, payload) => http.patch(`/stands/${id}`, payload),
+  deleteStand: (id) => http.delete(`/stands/${id}`),
   directories: () => http.get('/directories'),
   documents: (params) => http.get('/documents', params),
   documentCategories: () => http.get('/documents/categories'),
@@ -321,6 +577,8 @@ const httpRepo = {
   auditExportUrl: (params) => buildAuditExportUrl(params),
   /** Загрузка учётных записей из CSV: {content} или файл. Отчёт {created, skipped, errors}. */
   importUsers: (payload) => http.post('/users/import', payload),
+  /** Состояние системы: проверки базы данных, миграций, таблиц и диска. */
+  systemHealth: () => http.get('/system/health'),
   /** История изменений сущности: {items, total, page, perPage, pages}. */
   entityHistory: (entityType, entityId, params) => http.get(`/history/entity/${entityType}/${entityId}`, params),
   createDepartment: (payload) => http.post('/departments', payload),

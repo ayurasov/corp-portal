@@ -4,6 +4,7 @@
 import { ref } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
+import CounterpartyPicker from '../common/CounterpartyPicker.vue'
 import ModalBase from '../common/ModalBase.vue'
 import { repo } from '../../repositories'
 import { useToastStore } from '../../stores/toastStore'
@@ -20,6 +21,7 @@ const error = ref('')
 const form = ref({
   regDate: props.record.regDate || '',
   correspondent: props.record.correspondent || '',
+  counterpartyId: props.record.counterpartyId ?? null,
   counterpartyPerson: props.record.counterpartyPerson || '',
   subject: props.record.subject || '',
   docNumber: props.record.docNumber || '',
@@ -60,7 +62,12 @@ async function save() {
         </div>
         <div class="field">
           <label for="co-correspondent">Корреспондент (организация)</label>
-          <input id="co-correspondent" v-model="form.correspondent" class="input" type="text" required>
+          <CounterpartyPicker
+            input-id="co-correspondent"
+            v-model="form.correspondent"
+            v-model:counterparty-id="form.counterpartyId"
+            required
+          />
         </div>
         <div class="field">
           <label for="co-person">{{ record.direction === 'incoming' ? 'Автор письма' : 'Получатель' }}</label>

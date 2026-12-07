@@ -21,6 +21,7 @@ def _payload(r: CorrespondenceRecord) -> dict:
         "regNumber": r.reg_number,
         "regDate": r.reg_date.isoformat(),
         "correspondent": r.correspondent,
+        "counterpartyId": r.counterparty_id,
         "counterpartyPerson": r.counterparty_person,
         "subject": r.subject,
         "docNumber": r.doc_number,
@@ -44,6 +45,26 @@ def _parse_date(value):
         return dt.date.fromisoformat(str(value)[:10])
     except ValueError:
         return None
+
+
+def _parse_counterparty_id(value):
+    """Ссылка на контрагента: None (не выбран) или id существующей записи.
+
+    Возвращает пару (id, ошибка): ошибка — текст сообщения, если контрагент
+    не найден. Пустое значение ошибки не вызывает — корреспондент мог быть
+    введён вручную.
+    """
+    if value in (None, "", 0, "0"):
+        return None, None
+    try:
+        counterparty_id = int(value)
+    except (TypeError, ValueError):
+        return None, "Некорректный идентификатор контрагента"
+    from app.models import Counterparty
+
+    if db.session.get(Counterparty, counterparty_id) is None:
+        return None, "Контрагент не найден в справочнике"
+    return counterparty_id, None
 
 
 @correspondence_bp.route("", methods=["GET"])
@@ -226,11 +247,15 @@ def create_record():
     reg_number = normalize_text(data.get("regNumber"))
     if not reg_number:
         return jsonify(error="invalid_request", message="Укажите регистрационный номер"), 400
+    counterparty_id, error = _parse_counterparty_id(data.get("counterpartyId"))
+    if error:
+        return jsonify(error="invalid_request", message=error), 400
     r = CorrespondenceRecord(
         direction="incoming" if data.get("direction") == "incoming" else "outgoing",
         reg_number=reg_number[:32],
         reg_date=reg_date,
         correspondent=correspondent[:250],
+        counterparty_id=counterparty_id,
         counterparty_person=normalize_text(data.get("counterpartyPerson")) or None,
         subject=normalize_text(data.get("subject")) or None,
         doc_number=normalize_text(data.get("docNumber")) or None,
@@ -296,6 +321,13 @@ def update_record(record_id):
         if doc_date != r.doc_date:
             changed.append("docDate")
         r.doc_date = doc_date
+    if "counterpartyId" in data:
+        counterparty_id, error = _parse_counterparty_id(data.get("counterpartyId"))
+        if error:
+            return jsonify(error="invalid_request", message=error), 400
+        if counterparty_id != r.counterparty_id:
+            changed.append("counterpartyId")
+        r.counterparty_id = counterparty_id
 
     db.session.commit()
     audit.log("correspondence.updated", "correspondence", r.id,
