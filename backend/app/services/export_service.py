@@ -42,13 +42,24 @@ def _cell(value):
     return str(value)
 
 
-def _as_text(value) -> str:
-    """Значение для CSV: всё приводится к строке, None — пустая ячейка."""
+def as_text(value) -> str:
+    """Значение для текстовых представлений: даты — ДД.ММ.ГГГГ, None — пусто.
+
+    Общий помощник для CSV и печатных форм (v1.6.1): на бумаге дата в том же
+    виде, что и в выгрузке. Целые числа, пришедшие из Float-колонок (ядра,
+    память), печатаются без «.0» — так же, как их показывает таблица портала.
+    """
     if value is None:
         return ""
     if isinstance(value, (dt.date, dt.datetime)):
         return value.strftime("%d.%m.%Y")
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
     return str(value)
+
+
+# Старое внутреннее имя — оставлено для совместимости вызовов внутри модуля.
+_as_text = as_text
 
 
 def csv_response(rows, headers, file_name: str, delimiter: str = ";"):

@@ -258,6 +258,10 @@ onBeforeUnmount(() => {
               <div style="min-width: 0">
                 <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ f.title }}</div>
                 <div class="muted search-ellipsis" style="font-size: 12px">{{ f.fileName }}</div>
+                <div v-if="f.matchedIn?.includes('content')" class="muted search-ellipsis" style="font-size: 12px">
+                  <span class="search-content-mark">в содержимом</span>
+                  <span v-if="f.snippet">{{ f.snippet }}</span>
+                </div>
               </div>
             </button>
           </template>
@@ -488,6 +492,9 @@ onBeforeUnmount(() => {
 .search-empty {
   padding: 14px; font-size: 12.5px; color: var(--color-text-muted); text-align: center;
 }
+
+/* Пометка файла, найденного по содержимому, и фрагмент совпадения */
+.search-content-mark { font-weight: 600; margin-right: 5px; }
 
 /* Профиль — кнопка с выпадающим меню (эталон: aria-haspopup/aria-expanded) */
 .current-user { border: none; background: none; font: inherit; color: inherit; }

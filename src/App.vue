@@ -22,6 +22,8 @@ const router = useRouter()
 
 // Публичные экраны (вход, мастер настройки) — без оболочки портала
 const isPublicScreen = computed(() => route.meta?.public === true)
+// Экраны печати (v1.6.1) — тоже без оболочки: на лист не должны попасть меню и шапка
+const isPrintScreen = computed(() => route.meta?.print === true)
 
 watch(
   () => auth.isAuthenticated,
@@ -139,7 +141,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <RouterView v-if="isPublicScreen" />
+  <RouterView v-if="isPublicScreen || isPrintScreen" />
 
   <div v-else-if="!appData.ready" class="app-loading" role="status" aria-live="polite">
     <AppIcon name="history" :size="18" /> Загрузка портала…

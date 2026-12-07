@@ -3,13 +3,22 @@
 from urllib.parse import quote
 
 from flask import jsonify, make_response, request, session
+from sqlalchemy import or_
 
 from app.auth.security import login_required
 from app.documents import documents_bp
 from app.extensions import db
-from app.models import DocumentFile, PolicyDocument, User
+from app.models import DocumentFile, DocumentText, PolicyDocument, User
 from app.services import audit, document_service, notification_service
+from app.services.document_text_index import content_snippet
 from app.services.permission_service import require_capability
+from app.text_utils import normalize_like, normalize_text
+
+# Область поиска по библиотеке:
+#   title   — по названию (по умолчанию, поведение прежнее);
+#   content — только по тексту содержимого файла;
+#   all     — название, имя файла, категория, описание и содержимое.
+SEARCH_SCOPES = ("title", "content", "all")
 
 
 def _current_login():
@@ -23,7 +32,8 @@ def _current_user():
     return db.session.get(User, uid) if uid else None
 
 
-def _payload(d: DocumentFile) -> dict:
+def _payload(d: DocumentFile, matched_in: list[str] | None = None,
+             snippet: str | None = None) -> dict:
     return {
         "id": d.id,
         "title": d.title,
@@ -39,12 +49,26 @@ def _payload(d: DocumentFile) -> dict:
         "description": d.description or "",
         "archivedAt": d.archived_at.isoformat() if d.archived_at else None,
         "archived": d.archived_at is not None,
+        # Где найден документ и фрагмент совпадения (поиск по содержимому).
+        "matchedIn": matched_in or [],
+        "snippet": snippet,
     }
 
 
 def _archived_requested() -> bool:
     """Запрошен ли архивный режим списка (?archived=1)."""
     return (request.args.get("archived") or "").strip().lower() in ("1", "true")
+
+
+def _search_scope() -> str:
+    """Область поиска из параметра scope (title | content | all)."""
+    scope = (request.args.get("scope") or "").strip().lower()
+    return scope if scope in SEARCH_SCOPES else "title"
+
+
+def _matches(value: str | None, needle: str) -> bool:
+    """Есть ли запрос в значении поля (без учёта регистра)."""
+    return bool(needle) and needle in (value or "").lower()
 
 
 @documents_bp.route("", methods=["GET"])
@@ -54,10 +78,28 @@ def list_documents():
 
     query = DocumentFile.query
     q = (request.args.get("q") or "").strip()
+    scope = _search_scope()
     category = (request.args.get("category") or "").strip()
     policy_id = request.args.get("policyId")
+    # Нормализованный запрос — так же, как нормализован текст в индексе.
+    needle = normalize_text(q).lower()
+    like_needle = normalize_like(q).lower()
     if q:
-        query = query.filter(DocumentFile.title.ilike(f"%{q}%"))
+        if scope == "content":
+            # только совпадения в тексте содержимого
+            query = query.filter(DocumentFile.text.has(
+                DocumentText.text_norm.like(f"%{like_needle}%", escape="\\")))
+        elif scope == "all":
+            query = query.filter(or_(
+                DocumentFile.title.ilike(f"%{q}%"),
+                DocumentFile.file_name.ilike(f"%{q}%"),
+                DocumentFile.category.ilike(f"%{q}%"),
+                DocumentFile.description.ilike(f"%{q}%"),
+                DocumentFile.text.has(
+                    DocumentText.text_norm.like(f"%{like_needle}%", escape="\\")),
+            ))
+        else:
+            query = query.filter(DocumentFile.title.ilike(f"%{q}%"))
     if category:
         query = query.filter_by(category=category)
     if policy_id:
@@ -76,7 +118,42 @@ def list_documents():
     page = parse_page(request.args.get("page"))
     per_page = parse_per_page(request.args.get("perPage"))
     items, meta = apply_page(query, page=page, per_page=per_page)
-    return jsonify(items=[_payload(d) for d in items], **meta)
+    # тексты содержимого для страницы — одним запросом
+    texts = {}
+    if items and scope in ("content", "all"):
+        rows = (DocumentText.query
+                .filter(DocumentText.file_id.in_([d.id for d in items]))
+                .all())
+        texts = {row.file_id: row for row in rows}
+    payload = []
+    for d in items:
+        matched = []
+        if needle:
+            if scope == "content":
+                fields = ()
+            elif scope == "all":
+                fields = ("title", "fileName", "category", "description")
+            else:
+                fields = ("title",)
+            values = {"title": d.title, "fileName": d.file_name,
+                      "category": d.category, "description": d.description}
+            matched.extend(name for name in fields if _matches(values[name], needle))
+        snippet = None
+        record = texts.get(d.id)
+        if record is not None and _matches(record.text_norm, needle):
+            matched.append("content")
+            snippet = content_snippet(record.text_norm, needle)
+        payload.append(_payload(d, matched, snippet))
+    return jsonify(items=payload, **meta)
+
+
+@documents_bp.route("/text-index", methods=["GET"])
+@require_capability("documents.manage")
+def text_index_status():
+    """Состояние индекса текста содержимого документов."""
+    from app.services import document_text_index
+
+    return jsonify(document_text_index.index_status())
 
 
 @documents_bp.route("/export", methods=["GET"])

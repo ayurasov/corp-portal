@@ -10,6 +10,7 @@ from sqlalchemy.orm import aliased
 
 from app.auth.security import current_user_id, login_required
 from app.services import audit, notification_service
+from app.services.document_text_index import content_snippet
 from app.services.permission_service import require_capability
 from app.extensions import db
 from app.models import (Announcement, AnnouncementRead, CorrespondenceRecord,
@@ -369,8 +370,10 @@ def global_search():
     обязанности, извещения, корреспонденция, календарь — группами по 5.
     Реестры и журнал видны всем аутентифицированным (как в своих разделах);
     фокус-группы ограничивают только файлы положений — файлы библиотеки
-    дополнительно прогоняются через can_see_document."""
-    from app.models import CalendarEvent, DocumentFile
+    дополнительно прогоняются через can_see_document.
+    Файлы находятся и по тексту содержимого (индекс document_texts):
+    в ответе группы files у таких записей есть matchedIn и snippet."""
+    from app.models import CalendarEvent, DocumentFile, DocumentText
     from app.services.document_service import can_see_document
 
     q = normalize_like(request.args.get("q"))
@@ -402,16 +405,50 @@ def global_search():
     from app.models import User
     uid = session.get("user_id")
     user = db.session.get(User, uid) if uid else None
+    # Файлы библиотеки: по карточке (название, имя файла, категория) и по
+    # тексту содержимого (индекс текста, release 1.6.1).
+    needle = normalize_text(request.args.get("q")).lower()
+    content_needle = normalize_like(request.args.get("q")).lower()
+    candidates = list(DocumentFile.query
+                      .filter(or_(DocumentFile.title.ilike(like),
+                                  DocumentFile.file_name.ilike(like),
+                                  DocumentFile.category.ilike(like)))
+                      .order_by(DocumentFile.created_at.desc()).limit(30).all())
+    if content_needle:
+        by_content = (DocumentFile.query
+                      .filter(DocumentFile.text.has(
+                          DocumentText.text_norm.like(f"%{content_needle}%", escape="\\")))
+                      .order_by(DocumentFile.created_at.desc()).limit(30).all())
+        known = {d.id for d in candidates}
+        candidates.extend(d for d in by_content if d.id not in known)
+    # тексты содержимого кандидатов — одним запросом
+    texts = {}
+    if candidates:
+        rows = (DocumentText.query
+                .filter(DocumentText.file_id.in_([d.id for d in candidates]))
+                .all())
+        texts = {row.file_id: row for row in rows}
     files = []
-    for d in (DocumentFile.query
-              .filter(or_(DocumentFile.title.ilike(like),
-                          DocumentFile.file_name.ilike(like),
-                          DocumentFile.category.ilike(like)))
-              .order_by(DocumentFile.created_at.desc()).limit(30).all()):
-        if can_see_document(user, d):
-            files.append({"id": d.id, "title": d.title, "fileName": d.file_name,
-                          "mimeType": d.mime_type,
-                          "contentUrl": f"/api/documents/{d.id}/content"})
+    for d in candidates:
+        if not can_see_document(user, d):
+            continue
+        matched = []
+        if needle:
+            if needle in (d.title or "").lower():
+                matched.append("title")
+            if needle in (d.file_name or "").lower():
+                matched.append("fileName")
+            if needle in (d.category or "").lower():
+                matched.append("category")
+        snippet = None
+        record = texts.get(d.id)
+        if record is not None and needle and needle in (record.text_norm or ""):
+            matched.append("content")
+            snippet = content_snippet(record.text_norm, needle)
+        files.append({"id": d.id, "title": d.title, "fileName": d.file_name,
+                      "mimeType": d.mime_type,
+                      "contentUrl": f"/api/documents/{d.id}/content",
+                      "matchedIn": matched, "snippet": snippet})
         if len(files) == 5:
             break
 

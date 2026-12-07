@@ -141,6 +141,19 @@ const routes = [
     component: () => import('../views/SettingsView.vue'),
     meta: { title: 'Настройки' },
   },
+  // Печатные формы (v1.6.1): открываются без оболочки портала — только лист.
+  {
+    path: '/print/employee/:id',
+    name: 'print-employee',
+    component: () => import('../views/PrintEmployeeView.vue'),
+    meta: { title: 'Карточка сотрудника', print: true },
+  },
+  {
+    path: '/print/registry/:name',
+    name: 'print-registry',
+    component: () => import('../views/PrintRegistryView.vue'),
+    meta: { title: 'Печать реестра', print: true },
+  },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 

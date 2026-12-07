@@ -410,6 +410,40 @@ class DocumentFile(db.Model):
     blob = db.relationship("DocumentBlob", back_populates="files")
     policy = db.relationship("PolicyDocument", backref="files")
     correspondence = db.relationship("CorrespondenceRecord", backref="files")
+    # Извлечённый текст содержимого (v1.6.1): одна запись на файл, удаляется
+    # вместе с файлом — «сиротский» индекс не нужен.
+    text = db.relationship(
+        "DocumentText", back_populates="file", uselist=False,
+        cascade="all, delete-orphan", single_parent=True,
+    )
+
+
+class DocumentText(db.Model):
+    """Текст, извлечённый из содержимого файла, — индекс поиска по содержимому.
+
+    Текст хранится уже нормализованным и в нижнем регистре: `lower()` в SQLite
+    не приводит кириллицу, поэтому регистр приводится на стороне Python при
+    индексации, а запрос ищется обычным LIKE одинаково в SQLite и Postgres.
+    """
+
+    __tablename__ = "document_texts"
+
+    id = db.Column(db.Integer, primary_key=True)
+    file_id = db.Column(db.Integer, db.ForeignKey("document_files.id"),
+                        nullable=False, unique=True, index=True)
+    # Нормализованный текст (NFC, без диакритик, «ё» → «е», нижний регистр).
+    # Длинные документы обрезаются при индексации — см. text_extract.MAX_CHARS.
+    text_norm = db.Column(db.Text, nullable=False, default="")
+    char_count = db.Column(db.Integer, nullable=False, default=0)
+    # Чем извлечён текст: txt | docx | xlsx | pptx | odt | rtf | pdf | office | none
+    extractor = db.Column(db.String(40), nullable=False, default="")
+    # ok — текст есть; empty — текста нет (скан, пустой файл);
+    # unsupported — формат не индексируется; error — извлечение сорвалось.
+    status = db.Column(db.String(20), nullable=False, default="ok", index=True)
+    error = db.Column(db.String(255))
+    indexed_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    file = db.relationship("DocumentFile", back_populates="text")
 
 
 # --- Корпоративные реестры компании (списки старого портала bps-dc) ---

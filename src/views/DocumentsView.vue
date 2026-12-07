@@ -30,6 +30,9 @@ const toast = useToastStore()
 
 // Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
+// Область поиска: title — по названию, content — по содержимому файла,
+// all — по всем полям карточки и содержимому
+const scope = ref('title')
 const category = ref('')
 const showArchive = ref(false)
 const uploadOpen = ref(false)
@@ -38,12 +41,20 @@ const editTarget = ref(null)
 const uploadForm = ref({ category: '', description: '', files: [] })
 const uploading = ref(false)
 
+// Подсказка в поле поиска зависит от области поиска
+const searchPlaceholder = computed(() => ({
+  title: 'Поиск по названию…',
+  content: 'Поиск по содержимому файлов…',
+  all: 'Поиск по названию и содержимому…',
+}[scope.value] || 'Поиск документов…'))
+
 const table = useRegistryTable({
   store: portal,
   key: 'documents',
   sortKey: 'title',
   buildParams: (state) => ({
     q: q.value || undefined,
+    scope: scope.value,
     category: category.value || undefined,
     archived: showArchive.value ? 1 : undefined,
     ...state,
@@ -55,6 +66,10 @@ onMounted(() => {
   portal.fetchDocumentCategories()
 })
 watch([q, category], () => {
+  table.page = 1
+  table.load()
+})
+watch(scope, () => {
   table.page = 1
   table.load()
 })
@@ -254,7 +269,18 @@ function openPreview(d) {
       </div>
       <div style="position: relative">
         <AppIcon name="search" :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--color-text-muted); pointer-events: none" />
-        <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" placeholder="Поиск документов…">
+        <input v-model="q" class="input" style="min-width: 260px; padding-left: 30px" type="search" :placeholder="searchPlaceholder">
+      </div>
+      <div class="view-toggle" role="group" aria-label="Область поиска">
+        <button :class="{ active: scope === 'title' }" type="button" title="Искать по названию" @click="scope = 'title'">
+          Название
+        </button>
+        <button :class="{ active: scope === 'content' }" type="button" title="Искать по содержимому файлов" @click="scope = 'content'">
+          Содержимое
+        </button>
+        <button :class="{ active: scope === 'all' }" type="button" title="Искать по названию и содержимому" @click="scope = 'all'">
+          Везде
+        </button>
       </div>
       <select v-model="category" class="select">
         <option value="">Все категории</option>
@@ -282,6 +308,10 @@ function openPreview(d) {
               <div style="font-weight: 600">{{ d.title }}</div>
               <div class="muted" style="font-size: 12px">{{ d.fileName }}</div>
               <RichText v-if="d.description" class="doc-description" :source="d.description" />
+              <div v-if="d.snippet" class="doc-snippet">
+                <span class="doc-snippet-label">найдено в содержимом</span>
+                <span class="doc-snippet-text">{{ d.snippet }}</span>
+              </div>
             </td>
             <td class="muted">{{ d.category || '—' }}</td>
             <td class="muted">{{ fmtSize(d.size) }}</td>
@@ -440,6 +470,18 @@ function openPreview(d) {
   overflow: hidden;
 }
 .doc-description :deep(p) { margin: 0; }
+/* Фрагмент найденного текста содержимого: приглушённый, не больше двух строк. */
+.doc-snippet { margin-top: 3px; max-width: 380px; }
+.doc-snippet-label { font-size: 11px; color: var(--color-text-muted); }
+.doc-snippet-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--color-text-muted);
+}
 /* Строка файла в окне загрузки. */
 .upload-item {
   display: flex;

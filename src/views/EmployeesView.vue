@@ -2,7 +2,7 @@
 /** Каталог сотрудников: карточки/таблица, поиск, фильтры (отдел, город, формат,
  * руководитель), настройки колонок. Сортировка и постраничная выдача — на сервере. */
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import EmptyState from '../components/common/EmptyState.vue'
@@ -30,6 +30,7 @@ const auth = useAuthStore()
 const toast = useToastStore()
 const preferences = usePreferencesStore()
 const route = useRoute()
+const router = useRouter()
 
 // Управление каталогом (org.manage): создание, изменение, скрытие, удаление
 const editTarget = ref(null)   // null | {} | employee
@@ -172,6 +173,20 @@ async function confirmDelete() {
 // карточки и таблица показывают текущую страницу реестра
 const filtered = computed(() => table.items)
 
+/**
+ * Печатная форма карточки сотрудника — в новой вкладке: сама карточка
+ * остаётся открытой, а форма печатается без оболочки портала.
+ * Параметр autoprint=1 включает печать сразу после загрузки данных.
+ */
+function openPrintForm(employee) {
+  const target = router.resolve({
+    name: 'print-employee',
+    params: { id: employee.id },
+    query: { autoprint: '1' },
+  })
+  window.open(target.href, '_blank', 'noopener')
+}
+
 const formatTag = (value) => {
   if (!value || value === 'unknown') return null
   return FORMAT_LABELS[value] || value
@@ -259,10 +274,13 @@ const formatTag = (value) => {
             <span v-if="formatTag(e.workFormat)" class="tag" style="font-size: 11px">{{ formatTag(e.workFormat) }}</span>
             <span v-if="e.location" class="muted" style="font-size: 11px">{{ e.location }}</span>
           </div>
-          <div v-if="auth.can('org.manage')" class="employee-card-actions" @click.stop>
-            <button class="btn btn-sm btn-ghost" type="button" title="Изменить" @click="editTarget = e"><AppIcon name="edit" :size="12" /></button>
-            <button class="btn btn-sm btn-ghost" type="button" :title="e.isActive ? 'Скрыть из каталога' : 'Вернуть в каталог'" @click="toggleHidden(e)"><AppIcon :name="e.isActive ? 'moon' : 'sun'" :size="12" /></button>
-            <button class="btn btn-sm btn-ghost" type="button" title="Удалить" @click="deleteTarget = e"><AppIcon name="trash" :size="12" /></button>
+          <div class="employee-card-actions" @click.stop @keydown.stop>
+            <button class="btn btn-sm btn-ghost" type="button" title="Печатная форма" @click="openPrintForm(e)"><AppIcon name="file" :size="12" /></button>
+            <template v-if="auth.can('org.manage')">
+              <button class="btn btn-sm btn-ghost" type="button" title="Изменить" @click="editTarget = e"><AppIcon name="edit" :size="12" /></button>
+              <button class="btn btn-sm btn-ghost" type="button" :title="e.isActive ? 'Скрыть из каталога' : 'Вернуть в каталог'" @click="toggleHidden(e)"><AppIcon :name="e.isActive ? 'moon' : 'sun'" :size="12" /></button>
+              <button class="btn btn-sm btn-ghost" type="button" title="Удалить" @click="deleteTarget = e"><AppIcon name="trash" :size="12" /></button>
+            </template>
           </div>
         </div>
       </div>
@@ -287,7 +305,7 @@ const formatTag = (value) => {
           <SortTh v-if="colVisible('email')" label="Почта" :active="table.sortBy === 'email'" :dir="table.sortDir" @sort="table.toggleSort('email')" />
           <SortTh v-if="colVisible('workFormat')" label="Формат" :active="table.sortBy === 'workFormat'" :dir="table.sortDir" @sort="table.toggleSort('workFormat')" />
           <SortTh v-if="colVisible('location')" label="Город" :active="table.sortBy === 'location'" :dir="table.sortDir" @sort="table.toggleSort('location')" />
-          <th v-if="auth.can('org.manage')" style="width: 120px"></th>
+          <th style="width: 148px"></th>
         </tr>
       </thead>
       <tbody>
@@ -304,11 +322,14 @@ const formatTag = (value) => {
             {{ e.location || '—' }}
             <span v-if="!e.isActive" class="tag" style="margin-left: 4px">скрыт</span>
           </td>
-          <td v-if="auth.can('org.manage')" @click.stop>
+          <td @click.stop>
             <div style="display: flex; gap: 4px; justify-content: flex-end">
-              <button class="btn btn-sm btn-ghost" type="button" title="Изменить" @click="editTarget = e"><AppIcon name="edit" :size="12" /></button>
-              <button class="btn btn-sm btn-ghost" type="button" :title="e.isActive ? 'Скрыть из каталога' : 'Вернуть в каталог'" @click="toggleHidden(e)"><AppIcon :name="e.isActive ? 'moon' : 'sun'" :size="12" /></button>
-              <button class="btn btn-sm btn-ghost" type="button" title="Удалить" @click="deleteTarget = e"><AppIcon name="trash" :size="12" /></button>
+              <button class="btn btn-sm btn-ghost" type="button" title="Печатная форма" @click="openPrintForm(e)"><AppIcon name="file" :size="12" /></button>
+              <template v-if="auth.can('org.manage')">
+                <button class="btn btn-sm btn-ghost" type="button" title="Изменить" @click="editTarget = e"><AppIcon name="edit" :size="12" /></button>
+                <button class="btn btn-sm btn-ghost" type="button" :title="e.isActive ? 'Скрыть из каталога' : 'Вернуть в каталог'" @click="toggleHidden(e)"><AppIcon :name="e.isActive ? 'moon' : 'sun'" :size="12" /></button>
+                <button class="btn btn-sm btn-ghost" type="button" title="Удалить" @click="deleteTarget = e"><AppIcon name="trash" :size="12" /></button>
+              </template>
             </div>
           </td>
         </tr>
@@ -398,4 +419,8 @@ const formatTag = (value) => {
   transition: opacity 0.15s;
 }
 .employee-card:hover .employee-card-actions { opacity: 1; }
+/* На сенсорных экранах наведения нет — кнопки действий (в т. ч. печать) видны сразу */
+@media (hover: none) {
+  .employee-card-actions { opacity: 1; }
+}
 </style>

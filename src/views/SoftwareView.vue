@@ -3,7 +3,7 @@
  * и статусам со счётчиками с сервера, сортировка и постраничная выдача — на сервере.
  * Релиз 1.6.0: выделение записей, выгрузка в CSV/XLSX и массовые операции. */
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import SortTh from '../components/common/SortTh.vue'
@@ -23,6 +23,7 @@ import { useRegistrySelection } from '../composables/useRegistrySelection'
 const auth = useAuthStore()
 const toast = useToastStore()
 const route = useRoute()
+const router = useRouter()
 // Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const category = ref('')
@@ -119,6 +120,26 @@ const bulkCsvUrl = computed(() => repo.registryExportUrl('software', {
 const bulkXlsxUrl = computed(() => repo.registryExportUrl('software', {
   ...exportParams.value, format: 'xlsx', ids: selection.selectedIds.join(','),
 }))
+
+/**
+ * Печать отфильтрованного списка (релиз 1.6.1): печатный лист открывается в
+ * новой вкладке. Фильтры и сортировка — те же, что в таблице.
+ */
+function printList() {
+  const href = router.resolve({
+    name: 'print-registry',
+    params: { name: 'software' },
+    query: {
+      q: q.value || undefined,
+      category: category.value || undefined,
+      status: status.value || undefined,
+      sort: table.sortBy,
+      dir: table.sortDir,
+      autoprint: '1',
+    },
+  }).href
+  window.open(href, '_blank', 'noopener')
+}
 
 function onQuickPick(id) {
   if (!id) {
@@ -229,14 +250,24 @@ async function applyBulkStatus(value) {
       <h2>Программное обеспечение</h2>
       <div class="view-subtitle">Каталог совместимого ПО: категории, статусы и ссылки на продукты</div>
     </div>
-    <button
-      v-if="canManage"
-      class="btn btn-primary"
-      type="button"
-      @click="openCard(null, 'create')"
-    >
-      <AppIcon name="plus" :size="14" /> Добавить
-    </button>
+    <div class="view-actions">
+      <button
+        class="btn"
+        type="button"
+        title="Напечатать отфильтрованный список реестра"
+        @click="printList"
+      >
+        Печать списка
+      </button>
+      <button
+        v-if="canManage"
+        class="btn btn-primary"
+        type="button"
+        @click="openCard(null, 'create')"
+      >
+        <AppIcon name="plus" :size="14" /> Добавить
+      </button>
+    </div>
   </div>
 
   <QuickFiltersBar
@@ -287,6 +318,8 @@ async function applyBulkStatus(value) {
     :xlsx-url="bulkXlsxUrl"
     :statuses="statusOptions"
     :busy="bulkBusy"
+    registry="software"
+    :selected-ids="selection.selectedIds"
     @delete="askBulkDelete"
     @status="applyBulkStatus"
     @clear="selection.reset"
@@ -424,6 +457,13 @@ async function applyBulkStatus(value) {
 </template>
 
 <style scoped>
+/* Кнопки действий в шапке раздела */
+.view-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
 /* Внешняя ссылка в таблице: каждая ссылка — отдельным элементом */
 .ext-link {
   display: inline-flex;

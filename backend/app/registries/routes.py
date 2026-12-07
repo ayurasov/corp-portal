@@ -23,6 +23,13 @@ List7, List67): контрагенты, совместимое ПО, серве�
     записей; пишется одно событие аудита на операцию;
   * GET /<реестр>/export — выгрузка в CSV или XLSX с теми же фильтрами, что
     и в списке, и (по желанию) только по выбранным записям.
+
+Релиз 1.6.1 добавил печатные формы реестров:
+
+  * GET /<реестр>/print — данные для печатного листа (заголовок, колонки,
+    строки) с теми же фильтрами и сортировкой, что у списка и выгрузки, и
+    (по желанию) только по выбранным записям. Набор строк считает общий
+    помощник _export_rows — поэтому печать и выгрузка не расходятся.
 """
 
 import datetime as dt
@@ -36,7 +43,7 @@ from app.extensions import db
 from app.models import Counterparty, DemoStand, MediaMention, ServerNode, SoftwareItem
 from app.registries import registries_bp
 from app.services import audit
-from app.services.export_service import export_response
+from app.services.export_service import as_text, export_response
 from app.services.permission_service import require_capability
 from app.table_query import apply_page, parse_page, parse_per_page, parse_sort
 from app.text_utils import normalize_like, normalize_text
@@ -86,6 +93,7 @@ class Registry:
     required_message: str     # сообщение об ошибке по обязательному полю
     search_columns: tuple     # колонки, по которым ищет q
     filters: tuple = ()       # (имя параметра, колонка) — точное совпадение
+    extra_filter_params: tuple = ()  # прочие параметры фильтрации (не точное совпадение)
     facets: tuple = ()        # (имя счётчика, колонка) — для панелей фильтров
     sort_columns: dict = field(default_factory=dict)
     default_sort: str = ""
@@ -225,6 +233,7 @@ COUNTERPARTIES = Registry(
     default_sort="name",
     payload=_counterparty_payload,
     extra_filter=_counterparties_filter,
+    extra_filter_params=("hasContacts",),
     audit_key="name",
     title="Контрагенты",
     columns=(
@@ -348,6 +357,7 @@ MEDIA = Registry(
     default_dir="desc",
     payload=_media_payload,
     extra_filter=_media_filter,
+    extra_filter_params=("from", "to"),
     audit_key="url",
     title="Контроль СМИ",
     columns=(
@@ -890,6 +900,30 @@ def _parse_ids_param(raw):
     return ids, None
 
 
+def _export_rows(spec: Registry, args, ids):
+    """Строки реестра для выгрузки и печати — общий отбор.
+
+    ids — список записей (None — весь отфильтрованный набор). Фильтры списка
+    применяются только когда ids не задан: с отбором по ids в выгрузку и в
+    печать попадают именно перечисленные записи. Порядок строк — как в списке:
+    сортировка реестра, а при равных значениях — по id.
+    """
+    query = spec.model.query
+    if ids is None:
+        term = normalize_like(args.get("q"))
+        if term:
+            query = query.filter(_search(
+                [getattr(spec.model, c) for c in spec.search_columns], term))
+        query = _apply_filters(spec, query, args)
+    else:
+        query = query.filter(spec.model.id.in_(ids))
+    order, _key, _direction = parse_sort(
+        args, spec.sort_columns,
+        default_key=spec.default_sort, default_dir=spec.default_dir)
+    query = query.order_by(*order, spec.model.id.asc())
+    return query.all()
+
+
 def _export_response(spec: Registry):
     """Выгрузка реестра в CSV или XLSX.
 
@@ -903,20 +937,7 @@ def _export_response(spec: Registry):
     ids, error = _parse_ids_param(request.args.get("ids"))
     if error is not None:
         return error
-    query = spec.model.query
-    if ids is None:
-        term = normalize_like(request.args.get("q"))
-        if term:
-            query = query.filter(_search(
-                [getattr(spec.model, c) for c in spec.search_columns], term))
-        query = _apply_filters(spec, query, request.args)
-    else:
-        query = query.filter(spec.model.id.in_(ids))
-    order, _key, _direction = parse_sort(
-        request.args, spec.sort_columns,
-        default_key=spec.default_sort, default_dir=spec.default_dir)
-    query = query.order_by(*order, spec.model.id.asc())
-    rows = query.all()
+    rows = _export_rows(spec, request.args, ids)
     headers = [column.header for column in spec.columns]
     data = [[getattr(row, column.column) for column in spec.columns] for row in rows]
     return export_response(data, headers, spec.name, fmt=fmt, sheet_title=spec.title)
@@ -956,3 +977,97 @@ def export_media():
 def export_stands():
     """Выгрузка демо-стендов в CSV или XLSX."""
     return _export_response(STANDS)
+
+
+# --- печатные формы (релиз 1.6.1) ---
+
+
+def _filter_params(spec: Registry) -> tuple:
+    """Имена параметров фильтрации реестра — для подписи на печатном листе."""
+    params = [param for param, _column in spec.filters]
+    params.extend(spec.extra_filter_params)
+    return tuple(params)
+
+
+def _print_filters(spec: Registry, args) -> dict:
+    """Применённые фильтры — как их видел сервер.
+
+    Значение поиска (q) показываем всегда (пустым — «поиск не применялся»),
+    остальные фильтры — только если они заданы.
+    """
+    result = {"q": normalize_text(args.get("q"))}
+    for param in _filter_params(spec):
+        value = normalize_text(args.get(param))
+        if value:
+            result[param] = value
+    return result
+
+
+def _print_response(spec: Registry):
+    """Данные печатного листа реестра.
+
+    Параметры: те же фильтры, что и в списке и выгрузке (q и прочие),
+    сортировка (sort/dir) и необязательный ids=1,2,3. Без ids в печать
+    попадает весь отфильтрованный набор, без постраничной нарезки; с ids —
+    только перечисленные записи.
+
+    Ответ: {"title": ..., "generatedAt": ..., "filters": {...},
+    "columns": [{"header": ...}], "rows": [[...]], "total": N}.
+    Значения ячеек — строки (as_text): даты в виде ДД.ММ.ГГГГ, пустые
+    значения — пустая строка.
+    """
+    ids, error = _parse_ids_param(request.args.get("ids"))
+    if error is not None:
+        return error
+    rows = _export_rows(spec, request.args, ids)
+    columns = [{"header": column.header} for column in spec.columns]
+    data = [[as_text(getattr(row, column.column)) for column in spec.columns]
+            for row in rows]
+    payload = {
+        "title": spec.title,
+        # Метка времени на листе — с часовым поясом, чтобы браузер показал
+        # местное время пользователя, а не время сервера.
+        "generatedAt": dt.datetime.now(dt.timezone.utc).isoformat(
+            timespec="milliseconds"),
+        "filters": _print_filters(spec, request.args),
+        "columns": columns,
+        "rows": data,
+        "total": len(data),
+    }
+    return jsonify(**payload)
+
+
+@registries_bp.route("/counterparties/print", methods=["GET"])
+@login_required
+def print_counterparties():
+    """Печатная форма реестра контрагентов."""
+    return _print_response(COUNTERPARTIES)
+
+
+@registries_bp.route("/software/print", methods=["GET"])
+@login_required
+def print_software():
+    """Печатная форма реестра совместимого ПО."""
+    return _print_response(SOFTWARE)
+
+
+@registries_bp.route("/infrastructure/print", methods=["GET"])
+@login_required
+@require_capability("infra.view")
+def print_infrastructure():
+    """Печатная форма реестра инфраструктуры — по полномочию infra.view."""
+    return _print_response(INFRASTRUCTURE)
+
+
+@registries_bp.route("/media/print", methods=["GET"])
+@login_required
+def print_media():
+    """Печатная форма реестра контроля СМИ."""
+    return _print_response(MEDIA)
+
+
+@registries_bp.route("/stands/print", methods=["GET"])
+@login_required
+def print_stands():
+    """Печатная форма реестра демо-стендов."""
+    return _print_response(STANDS)

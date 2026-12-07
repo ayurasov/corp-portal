@@ -128,5 +128,50 @@ await page.screenshot({ path: `${OUT}/profile.png` })
 save('profile')
 console.log('✓ profile')
 
+// Поиск по содержимому вложений (v1.6.1): область «Содержимое» и фрагмент найденного
+const candidates = ['регламент', 'приказ', 'договор', 'служба', 'отдел', 'порядок']
+let contentQuery = ''
+for (const q of candidates) {
+  const found = await page.evaluate(async (query) => {
+    const res = await fetch(`/api/documents?scope=content&perPage=3&q=${encodeURIComponent(query)}`, { credentials: 'include' })
+    const data = await res.json().catch(() => null)
+    return (data?.items || []).some((item) => item.snippet)
+  }, q)
+  if (found) {
+    contentQuery = q
+    break
+  }
+}
+await page.goto(`${BASE}/documents`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(1500)
+if (contentQuery) {
+  const scope = page.locator('button:has-text("Содержимое"), label:has-text("Содержимое"), [role="radio"]:has-text("Содержимое")').first()
+  if (await scope.count()) await scope.click()
+  // поле поиска самой библиотеки: шапка портала тоже внутри .app-main
+  const searchInput = page.locator('main.app-content input[type="search"]').first()
+  if (await searchInput.count()) {
+    await searchInput.fill(contentQuery)
+    await page.waitForTimeout(1500)
+  }
+}
+await page.screenshot({ path: `${OUT}/content-search.png` })
+save('content-search')
+console.log(`✓ content-search${contentQuery ? ` (запрос: ${contentQuery})` : ' (подходящий запрос не найден)'}`)
+
+// Печатная форма карточки сотрудника (v1.6.1)
+const employeeId = await page.evaluate(async () => {
+  const res = await fetch('/api/employees/directory', { credentials: 'include' })
+  const data = await res.json().catch(() => null)
+  return data?.items?.[0]?.id || null
+})
+if (employeeId) {
+  await shot(`/print/employee/${employeeId}`, 'print-employee', { wait: 1800 })
+} else {
+  console.log('✗ print-employee: справочник сотрудников пуст')
+}
+
+// Печатная форма реестра (v1.6.1): весь отфильтрованный список
+await shot('/print/registry/stands', 'print-registry', { wait: 1800 })
+
 await browser.close()
 console.log('done')

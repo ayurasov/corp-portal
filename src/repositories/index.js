@@ -231,6 +231,17 @@ const mockRepo = {
     await delay()
     return { items: mockEmployees, total: mockEmployees.length }
   },
+  /** Карточка сотрудника — в mock-режиме из того же набора, что и каталог. */
+  async employee(id) {
+    await delay()
+    const item = mockEmployees.find((employee) => String(employee.id) === String(id))
+    if (!item) {
+      const error = new Error('Сотрудник не найден')
+      error.status = 404
+      throw error
+    }
+    return { ...item, isActive: true }
+  },
   async policies(params = {}) {
     await delay()
     let items = mockPolicies
@@ -483,6 +494,29 @@ const mockRepo = {
   },
   /** Ссылка на выгрузку реестра (в mock-режиме ведёт на тот же адрес API). */
   registryExportUrl: (name, params) => buildCsvUrl(`/${name}/export`, params),
+  /** Состояние индекса текста документов — в mock-режиме всё проиндексировано. */
+  async documentTextIndex() {
+    await delay()
+    return { total: mockDocuments.length, indexed: mockDocuments.length, byStatus: { ok: mockDocuments.length } }
+  },
+  /** Печатная форма реестра — в mock-режиме тот же набор, что и в списке. */
+  async registryPrint(name, params = {}) {
+    await delay()
+    const registry = mockRegistry[name] || []
+    const ids = params.ids ? String(params.ids).split(',').map(Number) : null
+    const items = ids ? registry.filter((item) => ids.includes(item.id)) : registry
+    const columns = Object.keys(items[0] || {})
+      .filter((key) => key !== 'id')
+      .map((key) => ({ header: key, key }))
+    return {
+      title: name,
+      generatedAt: new Date().toISOString(),
+      filters: { q: params.q || '' },
+      columns,
+      rows: items.map((item) => columns.map((column) => item[column.key] ?? '')),
+      total: items.length,
+    }
+  },
   /** «Выдать доступ» без пароля (доменная учётная запись) — в mock-режиме без эффекта. */
   async grantUserAccess() {
     await delay()
@@ -508,7 +542,7 @@ const mockRepo = {
     await delay()
     return {
       status: 'ok',
-      version: '1.6.0',
+      version: '1.6.1',
       checks: [
         { name: 'database', ok: true, detail: 'База данных отвечает' },
         { name: 'database_response_time', ok: true, detail: '0 мс (порог 1000 мс)' },
@@ -604,6 +638,10 @@ const httpRepo = {
   bulkRegistry: (name, payload) => http.post(`/${name}/bulk`, payload),
   /** Ссылка на выгрузку реестра: format=csv|xlsx, ids и те же фильтры, что в таблице. */
   registryExportUrl: (name, params) => buildCsvUrl(`/${name}/export`, params),
+  /** Состояние индекса текста документов: {total, indexed, byStatus, lastIndexedAt}. */
+  documentTextIndex: () => http.get('/documents/text-index'),
+  /** Печатная форма реестра: те же фильтры, что в выгрузке, и ids выбранных строк. */
+  registryPrint: (name, params) => http.get(`/${name}/print`, params),
   correspondenceRecord: (id) => http.get(`/correspondence/${id}`),
   updateCorrespondence: (id, payload) => http.patch(`/correspondence/${id}`, payload),
   updateCalendarEvent: (id, payload) => http.patch(`/calendar/${id}`, payload),

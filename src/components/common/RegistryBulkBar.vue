@@ -3,15 +3,16 @@
  * Панель массовых операций реестра (релиз 1.6.0).
  *
  * Появляется, когда выбраны записи: сколько выбрано, выгрузка выбранных
- * (CSV и XLSX), смена статуса — только у реестров со статусом, удаление и
- * снятие выделения. Удаление подтверждает вызывающий раздел: здесь только
- * сам запрос действия.
+ * (CSV и XLSX), печать выбранных (релиз 1.6.1), смена статуса — только у
+ * реестров со статусом, удаление и снятие выделения. Удаление подтверждает
+ * вызывающий раздел: здесь только сам запрос действия.
  *
  * Ссылки на выгрузку ведут на /<реестр>/export с ids выбранных записей;
  * без выделения выгружается весь отфильтрованный список — за это отвечают
  * кнопки выгрузки в панели инструментов раздела.
  */
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import AppIcon from './AppIcon.vue'
 import ModalBase from './ModalBase.vue'
@@ -27,8 +28,14 @@ const props = defineProps({
   statuses: { type: Array, default: () => [] },
   /** Идёт операция — кнопки временно заблокированы. */
   busy: { type: Boolean, default: false },
+  /** Имя реестра для печатной формы (пусто — печать недоступна). */
+  registry: { type: String, default: '' },
+  /** Идентификаторы выбранных записей — что печатать. */
+  selectedIds: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['delete', 'status', 'clear'])
+
+const router = useRouter()
 
 const statusOpen = ref(false)
 
@@ -43,6 +50,23 @@ function closeStatus() {
 function applyStatus(value) {
   statusOpen.value = false
   emit('status', value)
+}
+
+/**
+ * Печать выбранных записей: печатный лист открывается в новой вкладке.
+ * Записей может быть много — ограничение по количеству задаёт сервер,
+ * а ошибку покажет сам лист.
+ */
+function printSelected() {
+  const ids = (props.selectedIds || [])
+    .filter((id) => id !== null && id !== undefined && id !== '')
+  if (!props.registry || !ids.length) return
+  const href = router.resolve({
+    name: 'print-registry',
+    params: { name: props.registry },
+    query: { ids: ids.join(','), autoprint: '1' },
+  }).href
+  window.open(href, '_blank', 'noopener')
 }
 </script>
 
@@ -67,6 +91,15 @@ function applyStatus(value) {
     >
       <AppIcon name="download" :size="13" /> Выгрузить XLSX
     </a>
+    <button
+      v-if="props.registry"
+      class="btn btn-sm"
+      type="button"
+      title="Печатать выбранные записи"
+      @click="printSelected"
+    >
+      Печать
+    </button>
     <button
       v-if="props.statuses.length"
       class="btn btn-sm"

@@ -9,3 +9,4 @@ alembic
 ldap3
 itsdangerous
 openpyxl>=3.1
+pypdf>=5.0

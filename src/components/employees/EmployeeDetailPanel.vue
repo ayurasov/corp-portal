@@ -3,6 +3,7 @@
  * Загружается по id — карточка открывается из любого раздела,
  * в том числе с другой страницы реестра. */
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 
 import AppIcon from '../common/AppIcon.vue'
 import ModalBase from '../common/ModalBase.vue'
@@ -17,6 +18,7 @@ const props = defineProps({
 
 const ui = useUiStore()
 const toast = useToastStore()
+const router = useRouter()
 
 const employee = ref(null)
 
@@ -55,6 +57,20 @@ async function copy(value, label) {
   } catch {
     toast.push('Не удалось скопировать', 'error')
   }
+}
+
+/**
+ * Печатная форма карточки — в новой вкладке, чтобы открытая карточка
+ * не закрылась. Маршрут /print/employee/:id печатается без оболочки портала,
+ * параметр autoprint=1 включает печать сразу после загрузки данных.
+ */
+function openPrintForm() {
+  const target = router.resolve({
+    name: 'print-employee',
+    params: { id: props.employeeId },
+    query: { autoprint: '1' },
+  })
+  window.open(target.href, '_blank', 'noopener')
 }
 </script>
 
@@ -153,8 +169,17 @@ async function copy(value, label) {
       </div>
     </div>
 
-    <div v-if="employee?.department" style="margin-top: 16px">
+    <div style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+      <button
+        class="btn"
+        type="button"
+        title="Открыть печатную форму карточки"
+        @click="openPrintForm"
+      >
+        <AppIcon name="file" :size="14" /> Печатная форма
+      </button>
       <RouterLink
+        v-if="employee?.department"
         :to="{ name: 'employees', query: { department: employee.department } }"
         class="btn"
         style="text-decoration: none"

@@ -87,6 +87,14 @@ def save_document(*, title: str, file_name: str, content: bytes, category: str =
     )
     db.session.add(doc)
     db.session.flush()
+    # Индекс текста содержимого: по нему работает поиск по содержимому.
+    # Ошибка индексации не должна ломать загрузку документа.
+    try:
+        from app.services.document_text_index import index_document
+
+        index_document(doc)
+    except Exception:  # noqa: BLE001 — индекс не обязателен для загрузки
+        pass
     return doc
 
 

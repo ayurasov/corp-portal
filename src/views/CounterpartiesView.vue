@@ -3,7 +3,7 @@
  * Сортировка и постраничная выдача — на сервере. Релиз 1.6.0: выделение
  * записей, выгрузка в CSV/XLSX и массовые операции. */
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
 import SortTh from '../components/common/SortTh.vue'
@@ -22,6 +22,7 @@ import { useRegistrySelection } from '../composables/useRegistrySelection'
 const auth = useAuthStore()
 const toast = useToastStore()
 const route = useRoute()
+const router = useRouter()
 // Глобальный поиск ведёт в раздел с предзаполненным фильтром (?q=)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const hasContacts = ref(false)
@@ -86,6 +87,25 @@ const bulkCsvUrl = computed(() => repo.registryExportUrl('counterparties', {
 const bulkXlsxUrl = computed(() => repo.registryExportUrl('counterparties', {
   ...exportParams.value, format: 'xlsx', ids: selection.selectedIds.join(','),
 }))
+
+/**
+ * Печать отфильтрованного списка (релиз 1.6.1): печатный лист открывается в
+ * новой вкладке. Фильтры и сортировка — те же, что в таблице.
+ */
+function printList() {
+  const href = router.resolve({
+    name: 'print-registry',
+    params: { name: 'counterparties' },
+    query: {
+      q: q.value || undefined,
+      hasContacts: hasContacts.value ? 1 : undefined,
+      sort: table.sortBy,
+      dir: table.sortDir,
+      autoprint: '1',
+    },
+  }).href
+  window.open(href, '_blank', 'noopener')
+}
 
 watch([q, hasContacts], () => {
   selection.reset()
@@ -154,14 +174,24 @@ async function confirmBulkDelete() {
       <h2>Контрагенты</h2>
       <div class="view-subtitle">База партнёров: контактные лица, телефоны и почта</div>
     </div>
-    <button
-      v-if="canManage"
-      class="btn btn-primary"
-      type="button"
-      @click="openCard(null, 'create')"
-    >
-      <AppIcon name="plus" :size="14" /> Добавить
-    </button>
+    <div class="view-actions">
+      <button
+        class="btn"
+        type="button"
+        title="Напечатать отфильтрованный список реестра"
+        @click="printList"
+      >
+        Печать списка
+      </button>
+      <button
+        v-if="canManage"
+        class="btn btn-primary"
+        type="button"
+        @click="openCard(null, 'create')"
+      >
+        <AppIcon name="plus" :size="14" /> Добавить
+      </button>
+    </div>
   </div>
 
   <div class="toolbar">
@@ -211,6 +241,8 @@ async function confirmBulkDelete() {
     :csv-url="bulkCsvUrl"
     :xlsx-url="bulkXlsxUrl"
     :busy="bulkBusy"
+    registry="counterparties"
+    :selected-ids="selection.selectedIds"
     @delete="askBulkDelete"
     @clear="selection.reset"
   />
@@ -328,6 +360,13 @@ async function confirmBulkDelete() {
 </template>
 
 <style scoped>
+/* Кнопки действий в шапке раздела */
+.view-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
 /* Тумблер «Только с контактами» */
 .toggle-filter {
   display: inline-flex;
