@@ -20,6 +20,7 @@ import EmployeeEditModal from '../components/employees/EmployeeEditModal.vue'
 import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { usePortalStore } from '../stores/portalStore'
+import { usePreferencesStore } from '../stores/preferencesStore'
 import { useToastStore } from '../stores/toastStore'
 import { useUiStore } from '../stores/uiStore'
 
@@ -27,6 +28,7 @@ const portal = usePortalStore()
 const ui = useUiStore()
 const auth = useAuthStore()
 const toast = useToastStore()
+const preferences = usePreferencesStore()
 const route = useRoute()
 
 // Управление каталогом (org.manage): создание, изменение, скрытие, удаление
@@ -47,8 +49,8 @@ const MODES = [
 ]
 
 // --- Настройки вида таблицы (ViewSettingsPanel) ---
-// Состояние хранится в localStorage: панель настроек переносит настройки
-// отображения между разделами, здесь — видимость колонок и плотность строк.
+// Настройки хранятся в профиле (сервер + локальный кэш): панель настроек
+// переносит их между устройствами, здесь — видимость колонок и плотность строк.
 const DEFAULT_COLUMNS = [
   { key: 'position', label: 'Должность', visible: true },
   { key: 'department', label: 'Подразделение', visible: true },
@@ -59,29 +61,26 @@ const DEFAULT_COLUMNS = [
   { key: 'location', label: 'Город', visible: true },
 ]
 
-function loadColumns() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('cp.employeesColumns') || 'null')
-    if (!Array.isArray(saved) || !saved.length) return DEFAULT_COLUMNS.map((c) => ({ ...c }))
-    return DEFAULT_COLUMNS.map((column) => {
-      const found = saved.find((c) => c.key === column.key)
-      return { ...column, visible: found ? found.visible !== false : column.visible }
-    })
-  } catch {
-    return DEFAULT_COLUMNS.map((c) => ({ ...c }))
-  }
+/** Подписи берём из списка колонок, видимость — из настроек профиля. */
+function mergeColumns(saved) {
+  const list = Array.isArray(saved) ? saved : []
+  return DEFAULT_COLUMNS.map((column) => {
+    const found = list.find((c) => c.key === column.key)
+    return { ...column, visible: found ? found.visible !== false : column.visible }
+  })
 }
 
-const columns = ref(loadColumns())
-const density = ref(localStorage.getItem('cp.employeesDensity') || 'normal')
+const columns = computed(() => mergeColumns(preferences.employeesColumns))
+const density = computed(() => preferences.density)
 const settingsOpen = ref(false)
 
 function saveColumns(next) {
-  columns.value = next
-  localStorage.setItem('cp.employeesColumns', JSON.stringify(next))
+  preferences.set('employeesColumns', next.map((c) => ({ key: c.key, visible: c.visible !== false })))
 }
 
-watch(density, (v) => localStorage.setItem('cp.employeesDensity', v))
+function saveSettings(next) {
+  if (next?.density) preferences.set('density', next.density)
+}
 
 const visibleColumns = computed(() => columns.value.filter((c) => c.visible !== false))
 const colVisible = (key) => visibleColumns.value.some((c) => c.key === key)
@@ -330,15 +329,16 @@ const formatTag = (value) => {
     @per-page="table.setPerPage"
   />
 
-  <ModalBase v-if="settingsOpen" title="Колонки и вид таблицы" subtitle="Настройки сохраняются в этом браузере" @close="settingsOpen = false">
+  <ModalBase v-if="settingsOpen" title="Колонки и вид таблицы" subtitle="Настройки сохраняются в профиле и действуют на всех устройствах" @close="settingsOpen = false">
     <ViewSettingsPanel
       :settings="{ density }"
       :options="{ density: { label: 'Плотность строк', type: 'segmented', choices: [
         { value: 'normal', label: 'Обычная' },
         { value: 'compact', label: 'Компактная' },
-      ] } }"
+      ], note: 'Плотность строк сохраняется в профиле и действует на всех устройствах.' } }"
       :columns="columns"
-      @update:settings="density = $event.density"
+      columns-note="Видимость колонок сохраняется в профиле и действует на всех устройствах."
+      @update:settings="saveSettings"
       @update:columns="saveColumns"
     />
     <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px">

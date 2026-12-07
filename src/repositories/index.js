@@ -5,6 +5,7 @@
  */
 
 import { http, setCsrfToken } from './http/apiClient'
+import { buildApiUrl, resolveApiBaseUrl } from '../config/apiBaseUrl'
 import {
   mockAnnouncements, mockDirectories, mockDocuments, mockDuties, mockEmployees, mockPolicies, mockUser,
 } from './mock/mockData'
@@ -40,6 +41,31 @@ function paginateMock(items, params = {}) {
     perPage,
     pages,
   }
+}
+
+/**
+ * Ссылка на выгрузку списка пользователей в CSV с теми же фильтрами,
+ * что применяются в таблице (q, role, status, department).
+ * Собирается вручную, а не через http.get: ответ — файл, а не JSON.
+ */
+function buildUsersExportUrl(params = {}) {
+  return buildCsvUrl('/users/export', params)
+}
+
+/** Ссылка на выгрузку журнала аудита в CSV (фильтр по действию). */
+function buildAuditExportUrl(params = {}) {
+  return buildCsvUrl('/users/audit/export', params)
+}
+
+/** Общая сборка ссылки на CSV-эндпоинт: пустые параметры не отправляем. */
+function buildCsvUrl(path, params = {}) {
+  const search = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') search.set(key, value)
+  })
+  const query = search.toString()
+  const base = buildApiUrl(resolveApiBaseUrl(), path)
+  return query ? `${base}?${query}` : base
 }
 
 const mockRepo = {
@@ -204,6 +230,26 @@ const mockRepo = {
   createAnnouncement() {
     return Promise.reject(new Error('В mock-режиме редактирование недоступно'))
   },
+  /** «Выдать доступ» без пароля (доменная учётная запись) — в mock-режиме без эффекта. */
+  async grantUserAccess() {
+    await delay()
+    return { ok: true }
+  },
+  /** Импорт учётных записей из CSV — в mock-режиме отчёт без изменений. */
+  async importUsers() {
+    await delay()
+    return { created: 0, skipped: 0, errors: [] }
+  },
+  /** История изменений сущности — в mock-режиме пустая лента с корректной пагинацией. */
+  async entityHistory(_entityType, _entityId, params = {}) {
+    await delay()
+    const perPage = Number(params.perPage) > 0 ? Number(params.perPage) : 20
+    return { items: [], total: 0, page: 1, perPage, pages: 1 }
+  },
+  /** Ссылка на CSV-выгрузку списка пользователей (те же фильтры, что и в таблице). */
+  usersExportUrl: (params) => buildUsersExportUrl(params),
+  /** Ссылка на CSV-выгрузку журнала аудита (фильтр по действию). */
+  auditExportUrl: (params) => buildAuditExportUrl(params),
   async settingsPublic() {
     await delay()
     return { orgName: 'Компания' }
@@ -267,6 +313,16 @@ const httpRepo = {
   updateUser: (id, payload) => http.patch(`/users/${id}`, payload),
   resetUserPassword: (id) => http.post(`/users/${id}/reset-password`),
   deleteUser: (id) => http.delete(`/users/${id}`),
+  /** «Выдать доступ» без пароля: пользователь входит по доменной учётной записи. */
+  grantUserAccess: (id, payload = {}) => http.post(`/users/${id}/grant-access`, payload),
+  /** Ссылка на CSV-выгрузку списка пользователей с теми же фильтрами. */
+  usersExportUrl: (params) => buildUsersExportUrl(params),
+  /** Ссылка на CSV-выгрузку журнала аудита (фильтр по действию). */
+  auditExportUrl: (params) => buildAuditExportUrl(params),
+  /** Загрузка учётных записей из CSV: {content} или файл. Отчёт {created, skipped, errors}. */
+  importUsers: (payload) => http.post('/users/import', payload),
+  /** История изменений сущности: {items, total, page, perPage, pages}. */
+  entityHistory: (entityType, entityId, params) => http.get(`/history/entity/${entityType}/${entityId}`, params),
   createDepartment: (payload) => http.post('/departments', payload),
   updateDepartment: (id, payload) => http.patch(`/departments/${id}`, payload),
   deleteDepartment: (id) => http.delete(`/departments/${id}`),

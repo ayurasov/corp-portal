@@ -7,18 +7,23 @@
  * текущие значения приходят пропом settings, изменения — событием update:settings.
  *
  * options — описание полей: { key: { label, type: 'select' | 'toggle' | 'segmented',
- * choices: [{ value, label }] } }; columns — видимость колонок:
+ * choices: [{ value, label }], note } }; columns — видимость колонок:
  * [{ key, label, visible }]. События: update:settings, update:columns.
+ *
+ * Пояснения к группам настроек выводятся классом settings-hint: у поля — из
+ * options[key].note, у группы колонок — из пропса columnsNote.
  */
 import { computed } from 'vue'
 
 const props = defineProps({
   /** Текущие значения настроек: { [key]: value }. */
   settings: { type: Object, default: () => ({}) },
-  /** Описания полей: { [key]: { label, type, choices } }. */
+  /** Описания полей: { [key]: { label, type, choices, note } }. */
   options: { type: Object, default: () => ({}) },
   /** Колонки таблицы: [{ key, label, visible }]. */
   columns: { type: Array, default: () => [] },
+  /** Пояснение под группой «Видимость колонок». */
+  columnsNote: { type: String, default: '' },
 })
 const emit = defineEmits(['update:settings', 'update:columns'])
 
@@ -71,6 +76,9 @@ function toggleColumn(key) {
         />
         {{ option.hint || option.label }}
       </label>
+
+      <!-- Пояснение к группе настроек -->
+      <p v-if="option.note" class="settings-hint">{{ option.note }}</p>
     </div>
 
     <div v-if="columns.length" class="settings-group">
@@ -85,6 +93,7 @@ function toggleColumn(key) {
           {{ column.label }}
         </label>
       </div>
+      <p v-if="columnsNote" class="settings-hint">{{ columnsNote }}</p>
     </div>
   </div>
 </template>
@@ -109,6 +118,8 @@ function toggleColumn(key) {
 .segmented button.active { background: var(--color-primary); color: #fff; border-color: var(--color-primary); }
 .checkbox-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 16px; }
 .checkbox-row { display: flex; align-items: center; gap: 7px; font-size: 13px; cursor: pointer; }
+/* Пояснение к группе настроек */
+.settings-hint { font-size: 11.5px; color: var(--color-text-muted); line-height: 1.5; margin: 2px 0 0; }
 @media (max-width: 640px) {
   .checkbox-grid { grid-template-columns: 1fr; }
   .settings-group select { max-width: none; }

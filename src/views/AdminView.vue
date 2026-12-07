@@ -1,6 +1,6 @@
 <script setup>
 /** Администрирование: пользователи, настройки, структура (по полномочиям). */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import AppIcon from '../components/common/AppIcon.vue'
@@ -15,13 +15,15 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
+/** Вкладки видны только при наличии соответствующего полномочия.
+ * Журнал аудита — по полномочию audit.view, а не только по роли администратора. */
 const tabs = computed(() => [
   { id: 'users', label: 'Пользователи', icon: 'users', capability: 'users.manage' },
   { id: 'structure', label: 'Структура', icon: 'building', capability: 'org.manage' },
   { id: 'settings', label: 'Настройки', icon: 'settings', capability: 'settings.manage' },
   { id: 'integrations', label: 'Интеграции', icon: 'link', capability: 'integrations.manage' },
-  ...(auth.isAdmin ? [{ id: 'audit', label: 'Аудит', icon: 'history', capability: null }] : []),
-].filter((t) => t.capability === null || auth.can(t.capability)))
+  { id: 'audit', label: 'Аудит', icon: 'history', capability: 'audit.view' },
+].filter((t) => auth.can(t.capability)))
 
 const active = ref(tabs.value[0]?.id || 'users')
 
@@ -29,6 +31,12 @@ onMounted(() => {
   const requested = route.query.tab
   if (requested && tabs.value.some((t) => t.id === requested)) active.value = requested
 })
+
+/** Если полномочие на активную вкладку исчезло — возвращаемся на доступную. */
+watch(tabs, (list) => {
+  if (!list.some((t) => t.id === active.value)) active.value = list[0]?.id || ''
+})
+
 function select(id) {
   active.value = id
   router.replace({ query: { tab: id } })
@@ -50,6 +58,7 @@ function select(id) {
       class="btn"
       :class="{ 'btn-primary': active === t.id }"
       type="button"
+      :aria-current="active === t.id ? 'page' : undefined"
       @click="select(t.id)"
     >
       <AppIcon :name="t.icon" :size="14" /> {{ t.label }}

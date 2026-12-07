@@ -1,11 +1,17 @@
 // Съёмка скриншотов разделов портала для онлайн-руководства (public/guide/).
 // Скриншоты «живые» — с реального стенда и данными.
-import { mkdirSync } from 'node:fs'
+import { chmodSync, mkdirSync } from 'node:fs'
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
 const BASE = 'http://192.168.2.129:4090'
 const OUT = '/home/ayurasov/corp-portal/public/guide'
 mkdirSync(OUT, { recursive: true })
+
+// Chromium создаёт файлы с правами 600 — веб-сервер в контейнере их не прочитает
+// (nginx отдаёт 403). Поэтому права выставляем явно.
+function save(file) {
+  chmodSync(`${OUT}/${file}.png`, 0o644)
+}
 
 const browser = await chromium.launch({
   executablePath: '/home/ayurasov/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
@@ -25,6 +31,7 @@ async function shot(path, name, { wait = 900, before = null } = {}) {
   await page.waitForTimeout(wait)
   if (before) await before()
   await page.screenshot({ path: `${OUT}/${name}.png` })
+  save(name)
   console.log(`✓ ${name}`)
 }
 
@@ -44,7 +51,25 @@ await input.click()
 await input.fill('регламент')
 await page.waitForTimeout(1500)
 await page.screenshot({ path: `${OUT}/search.png` })
+save('search')
 console.log('✓ search')
+
+// Администрирование: вкладка пользователей (фильтры, сводка, экспорт/импорт)
+await shot('/admin?tab=users', 'admin-users', { wait: 1500 })
+
+// Настройки пользователя: тема, плотность, размер страницы
+await shot('/settings', 'settings', { wait: 1200 })
+
+// Профиль: меню пользователя в шапке → «Профиль»
+await page.goto(`${BASE}/home`, { waitUntil: 'networkidle' })
+await page.waitForTimeout(600)
+await page.click('.current-user')
+await page.waitForTimeout(400)
+await page.click('button[aria-label="Открыть профиль"]')
+await page.waitForTimeout(900)
+await page.screenshot({ path: `${OUT}/profile.png` })
+save('profile')
+console.log('✓ profile')
 
 await browser.close()
 console.log('done')

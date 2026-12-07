@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from './common/AppIcon.vue'
 import ChangePasswordModal from './ChangePasswordModal.vue'
 import NotificationBell from './NotificationBell.vue'
+import ProfileModal from './common/ProfileModal.vue'
 import { API_MODE, repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
 import { useUiStore } from '../stores/uiStore'
@@ -17,6 +18,8 @@ const router = useRouter()
 const query = ref('')
 const menuOpen = ref(false)
 const passwordOpen = ref(false)
+/** Окно профиля пользователя. */
+const profileOpen = ref(false)
 
 // Фаза 12: глобальный поиск на сервере (/api/search) — сотрудники, положения,
 // извещения, корреспонденция; отклик после 300 мс паузы набора
@@ -131,6 +134,12 @@ function closeUserMenu() {
 function openPasswordChange() {
   menuOpen.value = false
   passwordOpen.value = true
+}
+
+/** Профиль пользователя: данные учётной записи, смена пароля и выход. */
+function openProfile() {
+  menuOpen.value = false
+  profileOpen.value = true
 }
 
 async function logout() {
@@ -334,15 +343,19 @@ onBeforeUnmount(() => {
         >
           <span class="current-user-name">{{ getShortName(auth.user?.displayName) }}</span>
           <div class="avatar avatar-sm" :style="{ background: getAvatarColor(auth.user?.displayName) }">
-            {{ getInitials(auth.user?.displayName) }}
+            <img v-if="auth.user?.photoUrl" :src="auth.user.photoUrl" :alt="auth.user?.displayName || 'Фото профиля'">
+            <template v-else>{{ getInitials(auth.user?.displayName) }}</template>
           </div>
         </button>
         <div v-if="menuOpen" class="card user-menu" role="menu" aria-label="Профиль">
           <div class="muted" style="padding: 8px 10px; font-size: 12px">{{ auth.user?.email }}</div>
-          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" role="menuitem" @click="openPasswordChange">
+          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" role="menuitem" aria-label="Открыть профиль" @click="openProfile">
+            <AppIcon name="user" :size="15" /> Профиль
+          </button>
+          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" role="menuitem" aria-label="Сменить пароль" @click="openPasswordChange">
             <AppIcon name="shield" :size="15" /> Сменить пароль
           </button>
-          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" role="menuitem" @click="logout">
+          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" role="menuitem" aria-label="Выйти из портала" @click="logout">
             <AppIcon name="logout" :size="15" /> Выйти
           </button>
         </div>
@@ -351,6 +364,7 @@ onBeforeUnmount(() => {
   </header>
 
   <ChangePasswordModal v-if="passwordOpen" @close="passwordOpen = false" />
+  <ProfileModal v-if="profileOpen" @close="profileOpen = false" />
 </template>
 
 <style scoped>

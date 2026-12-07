@@ -165,10 +165,10 @@ await mobile.waitForTimeout(600)
 const mainInert = await mobile.locator('.app-main').evaluate((el) => el.hasAttribute('inert'))
 const triggerExpandedAfter = await trigger.getAttribute('aria-expanded')
 const controls = await trigger.getAttribute('aria-controls')
-if (mainInert && triggerExpandedAfter === 'true') {
+if (mainInert && triggerExpandedBefore === 'false' && triggerExpandedAfter === 'true') {
   ok('мобильное меню: основная область переводится в inert, aria-expanded=true')
 } else {
-  fail(`мобильное меню: inert=${mainInert}, aria-expanded=${triggerExpandedAfter}`)
+  fail(`мобильное меню: inert=${mainInert}, aria-expanded=${triggerExpandedBefore}→${triggerExpandedAfter}`)
 }
 controls === 'mobile-navigation'
   ? ok('мобильное меню: aria-controls указывает на меню')

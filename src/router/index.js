@@ -91,7 +91,20 @@ const routes = [
     path: '/admin',
     name: 'admin',
     component: () => import('../views/AdminView.vue'),
-    meta: { title: 'Администрирование', requiresAdmin: true },
+    meta: {
+      title: 'Администрирование',
+      // Раздел открыт владельцу любого полномочия, которое даёт доступ к его
+      // вкладкам: раньше вход был только по роли администратора, и сотрудник
+      // с правом смотреть аудит не мог попасть в раздел.
+      requiresCapability: ['users.manage', 'org.manage', 'settings.manage',
+        'integrations.manage', 'audit.view'],
+    },
+  },
+  {
+    path: '/settings',
+    name: 'settings',
+    component: () => import('../views/SettingsView.vue'),
+    meta: { title: 'Настройки' },
   },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

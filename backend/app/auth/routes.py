@@ -24,7 +24,13 @@ class LoginRequestDTO(BaseModel):
 
 
 def _user_payload(user: User) -> dict:
-    return {
+    """Данные пользователя для клиента: профиль, настройки и карточка сотрудника.
+
+    Данные сотрудника отдаются те же, что и в реестре сотрудников
+    (app/portal/routes.py): должность, подразделение, руководитель, телефон
+    и адрес фото (/api/photos/<id>.jpg — только при наличии файла фото).
+    """
+    payload = {
         "id": user.id,
         "login": user.login,
         "displayName": user.display_name,
@@ -32,7 +38,23 @@ def _user_payload(user: User) -> dict:
         "role": user.role,
         "capabilities": user.capabilities or [],
         "authSource": user.auth_source,
+        # что видит руководитель: direct — прямые подчинённые, branch — ветка
+        "visibilityScope": user.visibility_scope,
+        # настройки пользователя (тема, плотность, размер страницы)
+        "preferences": user.preferences or {},
+        "employeeId": user.employee_id,
     }
+    employee = user.employee
+    if employee is not None:
+        payload.update({
+            "employeeId": employee.id,
+            "position": employee.position.name if employee.position else None,
+            "department": employee.department.name if employee.department else None,
+            "managerName": employee.manager.full_name if employee.manager else None,
+            "phone": employee.phone,
+            "photoUrl": f"/api/photos/{employee.id}.jpg" if employee.photo_file else None,
+        })
+    return payload
 
 
 def _auth_error(code: str, message: str, status: int):

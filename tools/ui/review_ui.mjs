@@ -224,12 +224,12 @@ await page.locator('.page-number', { hasText: /^3$/ }).first().click()
 await page.waitForTimeout(900)
 const activeAfterClick = (await page.locator('.page-number.active').first().textContent()).trim()
 activeAfterClick === '3' ? ok('пагинация: клик по номеру страницы') : fail('клик по номеру', `active=${activeAfterClick}`)
-// переход к конкретной странице вводом
-await page.locator('.page-jump-input').first().fill('7')
+// переход к конкретной странице вводом (страница 2 есть при любом размере страницы)
+await page.locator('.page-jump-input').first().fill('2')
 await page.keyboard.press('Enter')
 await page.waitForTimeout(1000)
 const activeAfterJump = (await page.locator('.page-number.active').first().textContent()).trim()
-activeAfterJump === '7' ? ok('пагинация: переход к странице вводом') : fail('переход вводом', `active=${activeAfterJump}`)
+activeAfterJump === '2' ? ok('пагинация: переход к странице вводом') : fail('переход вводом', `active=${activeAfterJump}`)
 // размер страницы
 await page.locator('.page-size-select').first().selectOption('100')
 await page.waitForTimeout(1000)
@@ -242,6 +242,11 @@ await lastBtn.click()
 await page.waitForTimeout(1000)
 const fwdDisabled = await page.locator('.pagination-nav .btn', { hasText: 'Вперёд' }).first().isDisabled()
 fwdDisabled ? ok('пагинация: на последней странице «Вперёд» заблокирована') : fail('Вперёд', 'кнопка активна')
+
+// Возвращаем размер страницы по умолчанию: выбор сохраняется в профиле,
+// иначе следующий прогон увидит другое число страниц.
+await page.locator('.page-size-select').first().selectOption('50')
+await page.waitForTimeout(900)
 
 await browser.close()
 console.log(`\n${passed} проверок пройдено, ошибок: ${errors.length}`)

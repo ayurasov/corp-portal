@@ -63,12 +63,15 @@ const sections = [
       { name: 'products', label: 'Продукты', icon: 'layers' },
       { name: 'analytics', label: 'Аналитика', icon: 'grid' },
       { name: 'guide', label: 'Руководство', icon: 'clipboard' },
+      // Настройки пользователя: тема, плотность таблиц, размер страницы
+      { name: 'settings', label: 'Настройки', icon: 'settings' },
     ],
   },
 ]
 
 const adminItems = [
-  { name: 'admin', label: 'Администрирование', icon: 'settings' },
+  // Иконка «щит» — чтобы не путать с пользовательскими настройками
+  { name: 'admin', label: 'Администрирование', icon: 'shield' },
 ]
 </script>
 

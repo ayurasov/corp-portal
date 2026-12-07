@@ -60,6 +60,27 @@ class AuditEvent(db.Model):
     details = db.Column(JSON)
 
 
+class EntityHistoryEntry(db.Model):
+    """История изменений конкретной сущности: было → стало.
+
+    Журнал аудита отвечает на вопрос «кто что делал», а эта таблица — «что
+    именно изменилось в записи»: при разборе правки структуры или настроек
+    нужен diff, а не только факт действия.
+    """
+
+    __tablename__ = "entity_history_entries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    entity_type = db.Column(db.String(48), nullable=False, index=True)
+    entity_id = db.Column(db.String(48), nullable=False, index=True)
+    action = db.Column(db.String(64), nullable=False)
+    actor_id = db.Column(db.Integer, db.ForeignKey("users.id"))
+    actor_login = db.Column(db.String(80), default="")
+    # {поле: {"from": было, "to": стало}}
+    changes = db.Column(JSON, nullable=False, default=dict)
+    at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow, index=True)
+
+
 class Notification(db.Model):
     """Уведомление пользователя (паттерн todo-planner)."""
 
@@ -194,6 +215,12 @@ class User(db.Model):
     capabilities = db.Column(JSON, nullable=False, default=list)
     employee_id = db.Column(db.Integer, db.ForeignKey("employees.id"))
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+    # Настройки пользователя на сервере: тема, плотность, размер страницы,
+    # видимость колонок. Переносятся между устройствами, в отличие от localStorage.
+    preferences = db.Column(JSON, nullable=False, default=dict)
+    # Что видит руководитель: direct — только прямых подчинённых,
+    # branch — всю ветку подчинённых (включая подчинённых своих подчинённых).
+    visibility_scope = db.Column(db.String(16), nullable=False, default="direct")
 
     employee = db.relationship("Employee", back_populates="user")
 

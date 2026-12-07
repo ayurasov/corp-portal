@@ -18,8 +18,13 @@
  *     sortKey: 'title',
  *     buildParams: (state) => ({ q: q.value, ...state }),
  *   })
+ *
+ * Размер страницы по умолчанию берётся из настроек профиля (preferencesStore),
+ * а выбор пользователя сохраняется туда же.
  */
 import { computed, reactive, ref, watch } from 'vue'
+
+import { usePreferencesStore } from '../stores/preferencesStore'
 
 export function useRegistryTable({
   store = null,
@@ -27,14 +32,16 @@ export function useRegistryTable({
   fetcher = null,
   sortKey = '',
   sortDir = 'asc',
-  perPage = 50,
+  perPage = null,
   buildParams = null,
   auto = true,
 }) {
+  // Размер страницы по умолчанию берём из настроек профиля (см. preferencesStore)
+  const preferences = usePreferencesStore()
   const sortBy = ref(sortKey)
   const direction = ref(sortDir)
   const page = ref(1)
-  const size = ref(perPage)
+  const size = ref(perPage || preferences.perPage || 50)
   const loading = ref(false)
   const localItems = ref([])
   const total = ref(0)
@@ -90,8 +97,20 @@ export function useRegistryTable({
   function setPerPage(next) {
     size.value = next
     page.value = 1
+    // Выбор сохраняется в настройках профиля: не сбрасывается при перезагрузке
+    // и переносится между устройствами.
+    preferences.set('perPage', next)
     load()
   }
+
+  // Размер страницы из настроек может прийти уже после создания таблицы
+  // (настройки грузятся с сервера после входа) — тогда перечитываем его.
+  watch(() => preferences.perPage, (value) => {
+    if (!value || value === size.value) return
+    size.value = value
+    page.value = 1
+    load()
+  })
 
   function reload() {
     return load()
