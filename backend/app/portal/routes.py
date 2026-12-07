@@ -5,6 +5,7 @@ import os
 
 from flask import current_app, jsonify, request, send_from_directory
 from sqlalchemy import or_
+from sqlalchemy.orm import aliased
 
 from app.auth.security import admin_required, current_user_id, login_required
 from app.services import audit, notification_service
@@ -13,7 +14,51 @@ from app.extensions import db
 from app.models import (Announcement, CorrespondenceRecord, Department, Duty,
                         Employee, PolicyDocument, Position)
 from app.portal import portal_bp
+from app.table_query import (
+    apply_page, natural_number_key, parse_page, parse_per_page, parse_sort,
+)
 from app.text_utils import normalize_like, normalize_text
+
+# Белые списки сортировки реестров: ключ фронта → колонка базы.
+# Сортировка выполняется в базе — так она охватывает весь набор данных.
+# Руководитель сотрудника — тот же справочник employees, но с псевдонимом:
+# без него соединение «сотрудник → руководитель» конфликтует с основным.
+ManagerAlias = aliased(Employee)
+
+EMPLOYEE_SORT = {
+    "fullName": Employee.full_name,
+    "position": Position.name,
+    "department": Department.name,
+    "manager": ManagerAlias.full_name,
+    "phoneExt": Employee.phone_ext,
+    "email": Employee.email,
+    "workFormat": Employee.work_mode,
+    "location": Employee.location,
+}
+
+DUTY_SORT = {
+    "title": Duty.title,
+    "department": Duty.department_name,
+    "responsiblePosition": Duty.responsible_position,
+    "status": Duty.status,
+    "version": Duty.version,
+}
+
+POLICY_SORT = {
+    "number": natural_number_key(PolicyDocument.number),
+    "docType": PolicyDocument.doc_type,
+    "title": PolicyDocument.title,
+    "actionStatus": PolicyDocument.action_status,
+    "responsible": PolicyDocument.responsible,
+    "version": PolicyDocument.version,
+}
+
+ANNOUNCEMENT_SORT = {
+    "title": Announcement.title,
+    "publishedAt": Announcement.published_at,
+    "author": Announcement.author_name,
+    "important": Announcement.is_important,
+}
 
 
 def _employee_payload(e: Employee) -> dict:
@@ -32,6 +77,8 @@ def _employee_payload(e: Employee) -> dict:
         "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None,
         "workFormat": work_format_of(e.work_mode),
         "isActive": e.is_active,
+        "managerId": e.manager_id,
+        "managerName": e.manager.full_name if e.manager else None,
     }
 
 
@@ -67,21 +114,36 @@ def _duty_payload(d: Duty) -> dict:
 @portal_bp.route("/announcements", methods=["GET"])
 @login_required
 def list_announcements():
+    """Лента извещений.
+
+    Параметр limit — обратная совместимость (лента главной страницы).
+    Если задана постраничная выдача (page/perPage), сортировка и
+    отбор выполняются в базе, а ответ содержит общее число записей.
+    """
+    if request.args.get("page") or request.args.get("perPage"):
+        order, _sort_key, _sort_dir = parse_sort(
+            request.args, ANNOUNCEMENT_SORT, default_key="publishedAt",
+            default_dir="desc")
+        query = Announcement.query.order_by(*order, Announcement.id.asc())
+        page = parse_page(request.args.get("page"))
+        per_page = parse_per_page(request.args.get("perPage"))
+        items, meta = apply_page(query, page=page, per_page=per_page)
+        return jsonify(items=[_announcement_payload(a) for a in items], **meta)
+
     limit = min(int(request.args.get("limit", 20) or 20), 100)
     items = Announcement.query.order_by(Announcement.published_at.desc()).limit(limit).all()
-    return jsonify(
-        items=[
-            {
-                "id": a.id,
-                "title": a.title,
-                "body": a.body,
-                "isImportant": a.is_important,
-                "authorName": a.author_name,
-                "publishedAt": a.published_at.isoformat(),
-            }
-            for a in items
-        ]
-    )
+    return jsonify(items=[_announcement_payload(a) for a in items])
+
+
+def _announcement_payload(a: Announcement) -> dict:
+    return {
+        "id": a.id,
+        "title": a.title,
+        "body": a.body,
+        "isImportant": a.is_important,
+        "authorName": a.author_name,
+        "publishedAt": a.published_at.isoformat(),
+    }
 
 
 @portal_bp.route("/announcements", methods=["POST"])
@@ -145,8 +207,10 @@ def list_employees():
 
     q = normalize_like(request.args.get("q"))
     department = (request.args.get("department") or "").strip()
+    departments = [d.strip() for d in (request.args.get("departments") or "").split(",") if d.strip()]
     location = (request.args.get("location") or "").strip()
     work_format = (request.args.get("workFormat") or "").strip()
+    manager_id = (request.args.get("managerId") or "").strip()
     include_inactive = (request.args.get("includeInactive") or "").strip() in ("1", "true")
     query = Employee.query
     # скрытые сотрудники видны только управляющим структурой
@@ -157,17 +221,55 @@ def list_employees():
         query = query.filter(or_(Employee.full_name.ilike(like),
                                  Employee.email.ilike(like),
                                  Employee.phone.ilike(like)))
+    # внешние соединения — нужны и для сортировки по справочникам
+    query = query.outerjoin(Employee.position).outerjoin(Employee.department)
+    # руководитель — тот же справочник employees, но с псевдонимом
+    query = query.outerjoin(ManagerAlias, Employee.manager_id == ManagerAlias.id)
     if department:
-        query = query.join(Department).filter(Department.name == department)
+        query = query.filter(Department.name == department)
+    if departments:
+        query = query.filter(Department.name.in_(departments))
     if location:
         query = query.filter(Employee.location == location)
+    if manager_id.isdigit():
+        query = query.filter(Employee.manager_id == int(manager_id))
     if work_format in ("office", "hybrid", "remote"):
         # «Офис…», «Гибрид…», «Удаленный формат…» — префиксы значений режима
         prefix = {"office": "Офис", "hybrid": "Гибрид", "remote": "Удален"}[work_format]
         query = query.filter(or_(Employee.work_mode.ilike(f"{prefix}%"),
                                  Employee.work_mode.ilike(f"{'Удалён' if work_format == 'remote' else prefix}%")))
-    items = query.order_by(Employee.full_name).all()
-    return jsonify(items=[_employee_payload(e) for e in items])
+    order, _sort_key, _sort_dir = parse_sort(request.args, EMPLOYEE_SORT, default_key="fullName")
+    query = query.order_by(*order, Employee.id.asc())
+    page = parse_page(request.args.get("page"))
+    per_page = parse_per_page(request.args.get("perPage"))
+    items, meta = apply_page(query, page=page, per_page=per_page)
+    return jsonify(items=[_employee_payload(e) for e in items], **meta)
+
+
+@portal_bp.route("/employees/directory", methods=["GET"])
+@login_required
+def employees_directory():
+    """Компактный справочник сотрудников — весь состав без постраничной выдачи.
+
+    Нужен там, где показывается не реестр, а полный список: главная страница
+    (дни рождения, счётчик), привязка сотрудника к учётной записи.
+    """
+    query = (Employee.query
+             .outerjoin(Employee.department)
+             .outerjoin(Employee.position)
+             .filter(Employee.is_active.is_(True))
+             .order_by(Employee.full_name))
+    items = [{
+        "id": e.id,
+        "fullName": e.full_name,
+        "department": e.department.name if e.department else None,
+        "position": e.position.name if e.position else None,
+        "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None,
+        "birthDate": e.birth_date.isoformat() if e.birth_date else None,
+        "managerId": e.manager_id,
+        "managerName": e.manager.full_name if e.manager else None,
+    } for e in query.all()]
+    return jsonify(items=items, total=len(items))
 
 
 @portal_bp.route("/search", methods=["GET"])
@@ -333,6 +435,20 @@ def _apply_employee_fields(e: Employee, data: dict) -> str | None:
                 return "Дата рождения: ГГГГ-ММ-ДД"
     if "isActive" in data:
         e.is_active = bool(data.get("isActive"))
+    if "managerId" in data:
+        raw = data.get("managerId")
+        if raw in (None, "", 0):
+            e.manager_id = None
+        else:
+            try:
+                manager_id = int(raw)
+            except (TypeError, ValueError):
+                return "Руководитель: некорректный идентификатор"
+            if manager_id == e.id:
+                return "Сотрудник не может быть руководителем самого себя"
+            if db.session.get(Employee, manager_id) is None:
+                return "Руководитель не найден"
+            e.manager_id = manager_id
     return None
 
 
@@ -477,8 +593,38 @@ def list_policies():
         query = query.filter_by(doc_type=doc_type)
     if q:
         query = query.filter(PolicyDocument.title.ilike(f"%{q}%"))
-    items = query.order_by(PolicyDocument.title).all()
-    return jsonify(items=[_policy_payload(p) for p in items])
+    order, _sort_key, _sort_dir = parse_sort(request.args, POLICY_SORT, default_key="title")
+    query = query.order_by(*order, PolicyDocument.id.asc())
+    page = parse_page(request.args.get("page"))
+    per_page = parse_per_page(request.args.get("perPage"))
+    items, meta = apply_page(query, page=page, per_page=per_page)
+    return jsonify(items=[_policy_payload(p) for p in items], **meta)
+
+
+@portal_bp.route("/policies/facets", methods=["GET"])
+@login_required
+def policy_facets():
+    """Счётчики реестра положений: сколько записей по статусу и типу.
+
+    Нужны панели быстрых фильтров (QuickFiltersBar) — количество по каждому
+    значению, иначе фильтр показывает пустые кнопки.
+    """
+    statuses = {}
+    for (value,) in db.session.query(PolicyDocument.action_status).group_by(
+            PolicyDocument.action_status).all():
+        statuses[value] = db.session.query(PolicyDocument).filter(
+            PolicyDocument.action_status == value).count()
+    types = {}
+    for (value,) in db.session.query(PolicyDocument.doc_type).group_by(
+            PolicyDocument.doc_type).all():
+        types[value] = db.session.query(PolicyDocument).filter(
+            PolicyDocument.doc_type == value).count()
+    return jsonify(
+        actionStatus=[{"value": k, "count": v} for k, v in
+                      sorted(statuses.items(), key=lambda kv: -kv[1])],
+        docType=[{"value": k, "count": v} for k, v in
+                 sorted(types.items(), key=lambda kv: -kv[1])],
+    )
 
 
 @portal_bp.route("/policies/<int:policy_id>", methods=["GET"])
@@ -500,8 +646,88 @@ def list_duties():
         query = query.filter_by(department_name=department)
     if q:
         query = query.filter(Duty.title.ilike(f"%{q}%"))
-    items = query.order_by(Duty.title).all()
-    return jsonify(items=[_duty_payload(d) for d in items])
+    order, _sort_key, _sort_dir = parse_sort(request.args, DUTY_SORT, default_key="title")
+    query = query.order_by(*order, Duty.id.asc())
+    page = parse_page(request.args.get("page"))
+    per_page = parse_per_page(request.args.get("perPage"))
+    items, meta = apply_page(query, page=page, per_page=per_page)
+    return jsonify(items=[_duty_payload(d) for d in items], **meta)
+
+
+# --- Реестр обязанностей: CRUD (documents.manage) ---
+
+DUTY_STATUSES = ("ДЕЙСТВУЕТ", "НЕ ДЕЙСТВУЕТ", "УТВЕРЖДЕН", "НА УТВЕРЖДЕНИИ",
+                 "ГОТОВИТСЯ", "ТРЕБУЕТ ОБНОВЛЕНИЯ")
+
+
+def _duty_values(data: dict) -> dict:
+    """Значения полей обязанности из тела запроса.
+
+    Возвращаются только те поля, которые действительно присутствуют в
+    запросе: при правке незаданные поля сохраняются, а не затираются.
+    """
+    if "title" in data:
+        title = normalize_text(data.get("title"))
+        if not title:
+            return {}
+    values: dict = {}
+    if "title" in data:
+        values["title"] = title[:250]
+    if "department" in data:
+        values["department_name"] = normalize_text(data.get("department"))[:160] or None
+    if "responsiblePosition" in data:
+        values["responsible_position"] = normalize_text(data.get("responsiblePosition"))[:160] or None
+    if "status" in data:
+        status = normalize_text(data.get("status")) or "ДЕЙСТВУЕТ"
+        values["status"] = status if status in DUTY_STATUSES else "ДЕЙСТВУЕТ"
+    if "version" in data:
+        values["version"] = normalize_text(data.get("version"))[:16] or None
+    if "description" in data:
+        values["description"] = (data.get("description") or "").strip()
+    return values
+
+
+@portal_bp.route("/duties", methods=["POST"])
+@require_capability("documents.manage")
+def create_duty():
+    data = request.get_json(silent=True) or {}
+    values = _duty_values(data)
+    if not values.get("title"):
+        return jsonify(error="invalid_request", message="Укажите название обязанности"), 400
+    d = Duty(**values)
+    db.session.add(d)
+    db.session.commit()
+    audit.log("duties.created", "duty", d.id, details={"title": d.title})
+    return jsonify(_duty_payload(d)), 201
+
+
+@portal_bp.route("/duties/<int:duty_id>", methods=["PATCH"])
+@require_capability("documents.manage")
+def update_duty(duty_id):
+    d = db.session.get(Duty, duty_id)
+    if d is None:
+        return jsonify(error="not_found", message="Обязанность не найдена"), 404
+    data = request.get_json(silent=True) or {}
+    values = _duty_values(data)
+    if "title" in data and not values.get("title"):
+        return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
+    for key, value in values.items():
+        setattr(d, key, value)
+    db.session.commit()
+    audit.log("duties.updated", "duty", d.id, details={"fields": sorted(values.keys())})
+    return jsonify(_duty_payload(d))
+
+
+@portal_bp.route("/duties/<int:duty_id>", methods=["DELETE"])
+@require_capability("documents.manage")
+def delete_duty(duty_id):
+    d = db.session.get(Duty, duty_id)
+    if d is None:
+        return jsonify(error="not_found", message="Обязанность не найдена"), 404
+    audit.log("duties.deleted", "duty", d.id, details={"title": d.title})
+    db.session.delete(d)
+    db.session.commit()
+    return "", 204
 
 
 
@@ -603,25 +829,58 @@ def work_format_of(work_mode: str | None) -> str:
 @login_required
 def company_structure():
     """Дерево структуры компании (фаза «из todo-planner»): службы и отделы
-    с прямыми и суммарными счётчиками сотрудников."""
+    с прямыми и суммарными счётчиками сотрудников.
+
+    Иерархия отделов восстановлена из поля «Руководитель» карточек DocLib3:
+    отдел вкладывается в отдел своего руководителя.
+    """
     departments = Department.query.all()
-    direct = {}
-    for e in Employee.query.filter_by(is_active=True).with_entities(Employee.department_id):
-        if e[0]:
-            direct[e[0]] = direct.get(e[0], 0) + 1
+    employees = Employee.query.filter_by(is_active=True).all()
+    direct: dict[int, int] = {}
+    # число подчинённых каждого сотрудника внутри своего отдела — по нему
+    # определяется руководитель отдела
+    subs_in_dept: dict[int, int] = {}
+    for e in employees:
+        if e.department_id:
+            direct[e.department_id] = direct.get(e.department_id, 0) + 1
+            manager = e.manager
+            if manager is not None and manager.department_id == e.department_id:
+                subs_in_dept[manager.id] = subs_in_dept.get(manager.id, 0) + 1
+
+    # руководитель отдела — сотрудник, чьи подчинённые работают в этом
+    # отделе (у него нет руководителя внутри отдела)
+    leads: dict[int, Employee] = {}
+    for e in employees:
+        if not e.department_id:
+            continue
+        manager = e.manager
+        if manager is not None and manager.department_id == e.department_id:
+            continue
+        current = leads.get(e.department_id)
+        if current is None or _lead_rank(e, subs_in_dept) < _lead_rank(current, subs_in_dept):
+            leads[e.department_id] = e
 
     def node(d: Department) -> dict:
         kids = [node(c) for c in sorted(d.children, key=lambda c: c.name)]
         total = direct.get(d.id, 0) + sum(k["totalCount"] for k in kids)
+        lead = leads.get(d.id)
         return {"id": d.id, "name": d.name,
                 "description": d.description or "",
                 "directCount": direct.get(d.id, 0), "totalCount": total,
+                "lead": {"id": lead.id, "fullName": lead.full_name,
+                         "position": lead.position.name if lead.position else None}
+                if lead else None,
                 "children": kids}
 
     roots = [node(d) for d in departments if d.parent_id is None]
     roots.sort(key=lambda n: -n["totalCount"])
     positions_count = Position.query.count()
     return jsonify(items=roots, positions=positions_count)
+
+
+def _lead_rank(e: Employee, subs_in_dept: dict[int, int]) -> tuple:
+    """Порядок выбора руководителя отдела: больше подчинённых — лучше."""
+    return (-subs_in_dept.get(e.id, 0), -e.subordinates.count(), e.full_name)
 
 
 @portal_bp.route("/directories", methods=["GET"])

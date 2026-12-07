@@ -21,6 +21,8 @@ def _payload(e: CalendarEvent) -> dict:
         "startsOn": e.starts_on.isoformat(),
         "endsOn": e.ends_on.isoformat() if e.ends_on else None,
         "kind": e.kind,
+        # событие из внешнего источника (vacation-planner) — правке не подлежит
+        "external": bool(e.external_id),
     }
 
 
@@ -98,6 +100,62 @@ def create_event():
     db.session.commit()
     audit.log("calendar.created", "calendar_event", e.id, details={"title": e.title})
     return jsonify(_payload(e)), 201
+
+
+@calendar_bp.route("/<int:event_id>", methods=["PATCH"])
+@require_capability("news.manage")
+def update_event(event_id):
+    """Правка события: название, описание, даты, тип."""
+    e = db.session.get(CalendarEvent, event_id)
+    if e is None:
+        return jsonify(error="not_found", message="Событие не найдено"), 404
+    data = request.get_json(silent=True) or {}
+    changed = []
+    if "title" in data:
+        title = (data.get("title") or "").strip()
+        if not title:
+            return jsonify(error="invalid_request", message="Укажите название"), 400
+        if title[:200] != e.title:
+            changed.append("title")
+        e.title = title[:200]
+    if "description" in data:
+        description = (data.get("description") or "").strip()
+        if description != (e.description or ""):
+            changed.append("description")
+        e.description = description
+    if "startsOn" in data:
+        try:
+            starts_on = dt.date.fromisoformat(str(data["startsOn"])[:10])
+        except (TypeError, ValueError):
+            return jsonify(error="invalid_request", message="Некорректная дата начала"), 400
+        if starts_on != e.starts_on:
+            changed.append("startsOn")
+        e.starts_on = starts_on
+    if "endsOn" in data:
+        raw = data.get("endsOn")
+        ends_on = None
+        if raw not in (None, ""):
+            try:
+                ends_on = dt.date.fromisoformat(str(raw)[:10])
+            except (TypeError, ValueError):
+                return jsonify(error="invalid_request", message="Некорректная дата окончания"), 400
+        if ends_on != e.ends_on:
+            changed.append("endsOn")
+        e.ends_on = ends_on
+    if e.ends_on and e.ends_on < e.starts_on:
+        return jsonify(error="invalid_request",
+                       message="Дата окончания раньше даты начала"), 400
+    if "kind" in data:
+        kind = data.get("kind")
+        if kind not in KINDS:
+            return jsonify(error="invalid_request", message="Неизвестный тип события"), 400
+        if kind != e.kind:
+            changed.append("kind")
+        e.kind = kind
+    db.session.commit()
+    audit.log("calendar.updated", "calendar_event", e.id,
+              details={"fields": ",".join(changed) or "-"})
+    return jsonify(_payload(e))
 
 
 @calendar_bp.route("/<int:event_id>", methods=["DELETE"])

@@ -34,13 +34,23 @@ def _admin_session() -> bool:
 @users_bp.route("", methods=["GET"])
 @require_capability("users.manage")
 def list_users():
+    from app.table_query import apply_page, parse_page, parse_per_page, parse_sort
+
     q = (request.args.get("q") or "").strip()
     query = User.query
     if q:
         like = f"%{q}%"
         query = query.filter(User.login.ilike(like) | User.display_name.ilike(like))
-    items = query.order_by(User.login).all()
-    return jsonify(items=[_payload(u) for u in items], capabilities=list(CAPABILITIES))
+    order, _sort_key, _sort_dir = parse_sort(
+        request.args,
+        {"login": User.login, "name": User.display_name, "role": User.role,
+         "status": User.is_active, "email": User.email},
+        default_key="login")
+    query = query.order_by(*order, User.id.asc())
+    page = parse_page(request.args.get("page"))
+    per_page = parse_per_page(request.args.get("perPage"))
+    items, meta = apply_page(query, page=page, per_page=per_page)
+    return jsonify(items=[_payload(u) for u in items], capabilities=list(CAPABILITIES), **meta)
 
 
 @users_bp.route("/audit", methods=["GET"])
@@ -52,19 +62,27 @@ def audit_events():
             return jsonify(error="auth_required", message="Требуется авторизация"), 401
         return jsonify(error="permission_denied", message="Недостаточно прав"), 403
     from app.models import AuditEvent
+    from app.table_query import apply_page, parse_page, parse_per_page, parse_sort
 
     query = AuditEvent.query
     action = (request.args.get("action") or "").strip()
     if action:
         query = query.filter(AuditEvent.action.ilike(f"{action}%"))
-    limit = min(int(request.args.get("limit", 100) or 100), 500)
-    items = query.order_by(AuditEvent.at.desc()).limit(limit).all()
+    order, _sort_key, _sort_dir = parse_sort(
+        request.args,
+        {"ts": AuditEvent.at, "action": AuditEvent.action,
+         "who": AuditEvent.actor_login, "object": AuditEvent.entity},
+        default_key="ts", default_dir="desc")
+    query = query.order_by(*order, AuditEvent.id.asc())
+    page = parse_page(request.args.get("page"))
+    per_page = parse_per_page(request.args.get("perPage"))
+    items, meta = apply_page(query, page=page, per_page=per_page)
     return jsonify(items=[
         {"id": e.id, "at": e.at.isoformat(), "actorLogin": e.actor_login,
          "action": e.action, "entity": e.entity, "entityId": e.entity_id,
          "details": e.details}
         for e in items
-    ])
+    ], **meta)
 
 
 @users_bp.route("", methods=["POST"])

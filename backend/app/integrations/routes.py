@@ -103,8 +103,18 @@ def list_products():
 
 
 def _list_products_impl():
-    items = ProductLink.query.order_by(ProductLink.sort_order, ProductLink.name).all()
-    return jsonify(items=[_product_payload(p) for p in items])
+    from app.table_query import apply_page, parse_page, parse_per_page, parse_sort
+
+    order, _sort_key, _sort_dir = parse_sort(
+        request.args,
+        {"name": ProductLink.name, "kind": ProductLink.kind,
+         "showOnHome": ProductLink.show_on_home},
+        default_key="name")
+    query = ProductLink.query.order_by(ProductLink.sort_order, *order, ProductLink.id.asc())
+    page = parse_page(request.args.get("page"))
+    per_page = parse_per_page(request.args.get("perPage"))
+    items, meta = apply_page(query, page=page, per_page=per_page)
+    return jsonify(items=[_product_payload(p) for p in items], **meta)
 
 
 @integrations_bp.route("/products", methods=["POST"])

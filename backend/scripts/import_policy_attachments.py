@@ -41,10 +41,16 @@ def main() -> None:
         policies = PolicyDocument.query.all()
         by_number = {(p.number or "").strip(): p for p in policies if p.number}
         by_title = {norm(p.title): p for p in policies}
+        # ключ сопоставления — идентификатор элемента на источнике:
+        # манифест обхода WebDAV указывает именно itemId
+        by_source = {str(p.source_id): p for p in policies if p.source_id}
 
-        def find_policy(number: str, title: str):
-            """По номеру, точному названию, затем — уникальный префикс
-            (LinkTitle в SOAP обрезан ~до 50 символов)."""
+        def find_policy(item_id: str, number: str, title: str):
+            """Сначала — по itemId элемента источника (точное совпадение),
+            затем по номеру, названию, уникальному префиксу и нечётко."""
+            policy = by_source.get(str(item_id or ""))
+            if policy:
+                return policy
             policy = by_number.get((number or "").strip())
             if policy:
                 return policy
@@ -67,7 +73,9 @@ def main() -> None:
 
         imported = skipped = 0
         for entry in manifest:
-            policy = find_policy(entry.get("number") or "", entry.get("title") or "")
+            policy = find_policy(entry.get("itemId") or "",
+                                 entry.get("number") or "",
+                                 entry.get("title") or "")
             if policy is None:
                 print(f"  ? item {entry['itemId']}: положение не найдено "
                       f"(№ {entry.get('number')}, «{entry.get('title', '')[:50]}»)")

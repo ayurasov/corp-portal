@@ -7,6 +7,8 @@
 
 import hashlib
 
+from sqlalchemy import false, true
+
 from app.extensions import db
 from app.models import DocumentBlob, DocumentBlobChunk, DocumentFile
 
@@ -142,3 +144,52 @@ def can_see_document(user, doc: DocumentFile) -> bool:
         return True
     dept = user_focus_department(user)
     return bool(dept and dept in groups)
+
+
+def visible_documents_filter(user):
+    """SQL-условие видимости файлов — то же правило, что can_see_document.
+
+    Нужно для постраничной выдачи: общее число и сортировка считаются
+    по базе, поэтому отсечение по правам должно быть выражено запросом,
+    а не проверкой каждой записи в Python.
+
+    Список допустимых положений вычисляется на Python: сравнение имён
+    отделов и фокус-групп регистрозависимо и зависит от языка collation,
+    поэтому переносить его в SQL нельзя — SQLite, например, не
+    приводит регистр кириллицы в lower(). Положений немного (сотни),
+    а файлов — тысячи, поэтому выгодно отсечь по списку идентификаторов.
+    """
+    from sqlalchemy import or_
+
+    from app.models import DocumentFile, PolicyDocument
+    from app.services.permission_service import has_capability
+
+    if user is None:
+        return false()
+    if has_capability(user.id, "documents.manage"):
+        return true()
+
+    dept = user_focus_department(user)
+    allowed = []
+    known = set()
+    for pid, groups_raw in (PolicyDocument.query
+                            .with_entities(PolicyDocument.id, PolicyDocument.focus_groups)
+                            .all()):
+        known.add(pid)
+        groups = [g.strip() for g in (groups_raw or "").split(";") if g.strip()]
+        if not groups or any(g.lower() in {"вся компания", "все"} for g in groups):
+            allowed.append(pid)
+        elif dept and dept in groups:
+            allowed.append(pid)
+
+    # файл без привязки к положению виден всем; файл с несуществующим
+    # положением — тоже (как в can_see_document)
+    orphans = [pid for (pid,) in (DocumentFile.query
+                                  .with_entities(DocumentFile.policy_id)
+                                  .filter(DocumentFile.policy_id.isnot(None))
+                                  .distinct().all())
+               if pid not in known]
+    allowed.extend(orphans)
+
+    return or_(DocumentFile.policy_id.is_(None),
+               DocumentFile.policy_id.in_(allowed))

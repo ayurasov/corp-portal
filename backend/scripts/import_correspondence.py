@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 """Импорт журналов корреспонденции из SOAP-выгрузок старого портала (локально).
 
-Источники — raw/items_list56_incoming.xml и raw/items_list60_outgoing.xml
-(GetListItems, свежие записи по убыванию ID). Поля соответствуют спискам
-List56/List60. Идемпотентно: повторный запуск обновляет существующие записи
-по (direction, reg_number).
+Источники — выгрузки GetListItems списков List56 (входящая) и List60
+(исходящая). Запускается локально, файлы берутся с диска — обращений
+к старому порталу скрипт не делает.
 
-    python scripts/import_correspondence.py --incoming instance/list56.xml --outgoing instance/list60.xml
+Ключ идемпотентности — идентификатор элемента на источнике (SharePoint
+item ID, source_id). Рег. номер на источнике не уникален: под одним
+номером зарегистрированы разные письма, поэтому по (направление,
+рег. номер) письма схлопывались.
+
+Первичное сопоставление с уже залитыми записями (у которых source_id
+ещё нет) идёт в три прохода: точный ключ → рег. номер с тем же
+корреспондентом → рег. номер с ближайшей датой.
+
+    python scripts/import_correspondence.py \
+        --incoming instance/list56.xml --outgoing instance/list60.xml
 """
 
 import argparse
@@ -21,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app  # noqa: E402
 from app.extensions import db  # noqa: E402
 from app.models import CorrespondenceRecord  # noqa: E402
+from app.text_utils import normalize_text  # noqa: E402
 
 
 def rows_from_xml(path: str) -> list[dict]:
@@ -55,11 +65,11 @@ def to_date(value):
 
 
 def clean_str(value, limit):
-    """Нормализация пробелов/переводов строк + усечение до лимита колонки."""
-    if not value:
+    """Нормализация текста (NFC, без диакритик) + усечение до лимита колонки."""
+    if value is None:
         return None
-    v = re.sub(r"\s+", " ", str(value)).strip()
-    return v[:limit] if limit else v
+    text = normalize_text(value)
+    return (text[:limit] if limit else text) or None
 
 
 FIELDS = {
@@ -94,52 +104,123 @@ LENGTHS = {
 }
 
 
+def _source_rows(path: str, direction: str) -> list[dict]:
+    """Разбирает выгрузку в список записей источника."""
+    spec = FIELDS[direction]
+    out = []
+    for rec in rows_from_xml(path):
+        source_id = (rec.get("ows_ID") or "").strip()
+        correspondent = (rec.get("ows_Title") or rec.get("ows_LinkTitle") or "").strip()
+        if not correspondent:
+            continue
+        fields = {}
+        for name, prefixes in spec.items():
+            if name in ("reg_date", "doc_date"):
+                fields[name] = to_date(val(rec, *prefixes))
+            else:
+                fields[name] = val(rec, *prefixes)
+        reg_number = (fields.get("reg_number") or "").split(".")[0]
+        reg_date = fields.get("reg_date") or to_date(rec.get("ows_Created"))
+        if not reg_number:
+            # письмо без регистрационного номера — помечаем, чтобы не потерять
+            reg_number = "б/н"
+        if reg_date is None:
+            continue
+        out.append({
+            "source_id": source_id,
+            "reg_number": reg_number[:LENGTHS["reg_number"]],
+            "reg_date": reg_date,
+            "correspondent": clean_str(correspondent, LENGTHS["correspondent"]),
+            "counterparty_person": clean_str(fields.get("counterparty_person"),
+                                              LENGTHS["counterparty_person"]),
+            "subject": clean_str(fields.get("subject"), 500),
+            "doc_number": clean_str(fields.get("doc_number"), LENGTHS["doc_number"]),
+            "doc_date": fields.get("doc_date"),
+            "delivery_method": clean_str(fields.get("delivery_method"),
+                                          LENGTHS["delivery_method"]),
+            "responsible": clean_str(fields.get("responsible"), LENGTHS["responsible"]),
+            "executor": clean_str(fields.get("executor"), LENGTHS["executor"]),
+            "phone": clean_str(fields.get("phone"), LENGTHS["phone"]),
+        })
+    return out
+
+
+def _match_existing(source_rows: list[dict], existing: list) -> dict:
+    """Сопоставляет записи источника с уже залитыми: source_id → запись.
+
+    Возвращает словарь source_id → запись портала.
+    """
+    matched = {}
+    # 1. уже известные источники
+    by_source = {r.source_id: r for r in existing if r.source_id}
+    free = [r for r in existing if not r.source_id]
+
+    for row in source_rows:
+        if row["source_id"] in by_source:
+            matched[row["source_id"]] = by_source[row["source_id"]]
+
+    # 2. первичное сопоставление записей без source_id
+    used = set()
+    for row in source_rows:
+        if row["source_id"] in matched:
+            continue
+        exact = [r for r in free
+                 if id(r) not in used
+                 and r.reg_number == row["reg_number"]
+                 and r.reg_date == row["reg_date"]
+                 and normalize_text(r.correspondent or "") == normalize_text(row["correspondent"] or "")]
+        if not exact:
+            continue
+        target = exact[0]
+        matched[row["source_id"]] = target
+        used.add(id(target))
+
+    # 3. тот же рег. номер — сначала тот же корреспондент, затем ближайшая дата
+    for row in source_rows:
+        if row["source_id"] in matched:
+            continue
+        candidates = [r for r in free
+                      if id(r) not in used and r.reg_number == row["reg_number"]]
+        if not candidates:
+            continue
+        same = [r for r in candidates
+                if normalize_text(r.correspondent or "") == normalize_text(row["correspondent"] or "")]
+        pool = same or candidates
+        target = min(pool, key=lambda r: abs((r.reg_date - row["reg_date"]).days))
+        matched[row["source_id"]] = target
+        used.add(id(target))
+
+    return matched
+
+
 def import_direction(app, path: str, direction: str) -> None:
     with app.app_context():
-        existing = {(r.direction, r.reg_number): r
-                    for r in CorrespondenceRecord.query.filter_by(direction=direction).all()}
+        source_rows = _source_rows(path, direction)
+        existing = CorrespondenceRecord.query.filter_by(direction=direction).all()
+        matched = _match_existing(source_rows, existing)
+
         created = updated = 0
-        spec = FIELDS[direction]
-        for rec in rows_from_xml(path):
-            correspondent = (rec.get("ows_Title") or rec.get("ows_LinkTitle") or "").strip()
-            if not correspondent:
-                continue
-            fields = {}
-            for name, prefixes in spec.items():
-                if name in ("reg_date", "doc_date"):
-                    fields[name] = to_date(val(rec, *prefixes))
-                else:
-                    fields[name] = val(rec, *prefixes)
-            reg_number = (fields.get("reg_number") or "").split(".")[0]
-            reg_date = fields.get("reg_date") or to_date(rec.get("ows_Created"))
-            if not reg_number or reg_date is None:
-                continue
-            row = existing.get((direction, reg_number))
-            values = dict(
-                reg_number=reg_number[:LENGTHS["reg_number"]],
-                reg_date=reg_date,
-                correspondent=clean_str(correspondent, LENGTHS["correspondent"]),
-                counterparty_person=clean_str(fields.get("counterparty_person"),
-                                              LENGTHS["counterparty_person"]),
-                subject=clean_str(fields.get("subject"), 500),
-                doc_number=clean_str(fields.get("doc_number"), LENGTHS["doc_number"]),
-                doc_date=fields.get("doc_date"),
-                delivery_method=clean_str(fields.get("delivery_method"),
-                                          LENGTHS["delivery_method"]),
-                responsible=clean_str(fields.get("responsible"), LENGTHS["responsible"]),
-                executor=clean_str(fields.get("executor"), LENGTHS["executor"]),
-                phone=clean_str(fields.get("phone"), LENGTHS["phone"]),
-            )
-            if row is None:
-                row = CorrespondenceRecord(direction=direction, created_by="import", **values)
-                db.session.add(row)
+        without_number = 0
+        for row in source_rows:
+            target = matched.get(row["source_id"])
+            values = dict(row)
+            values.pop("source_id")
+            if row["reg_number"] == "б/н":
+                without_number += 1
+            if target is None:
+                target = CorrespondenceRecord(direction=direction, created_by="import", **values)
+                target.source_id = row["source_id"]
+                db.session.add(target)
                 created += 1
             else:
-                for k, v in values.items():
-                    setattr(row, k, v)
+                target.source_id = row["source_id"]
+                for key, value in values.items():
+                    setattr(target, key, value)
                 updated += 1
         db.session.commit()
-        print(f"{direction}: создано {created}, обновлено {updated}")
+        print(f"{direction}: создано {created}, обновлено {updated}, "
+              f"без рег.номера {without_number}, всего в базе "
+              f"{CorrespondenceRecord.query.filter_by(direction=direction).count()}")
 
 
 def main() -> None:

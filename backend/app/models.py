@@ -31,6 +31,9 @@ class ProductLink(db.Model):
     __tablename__ = "product_links"
 
     id = db.Column(db.Integer, primary_key=True)
+    # идентификатор записи на старом портале (SharePoint item ID) — ключ
+    # идемпотентности при импорте
+    source_id = db.Column(db.String(32), index=True)
     name = db.Column(db.String(120), nullable=False)
     url = db.Column(db.String(400))
     description = db.Column(db.String(300), default="")
@@ -108,6 +111,12 @@ class CorrespondenceRecord(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     direction = db.Column(db.String(16), nullable=False, index=True)  # incoming | outgoing
+    # идентификатор записи на старом портале (SharePoint item ID) — ключ
+    # идемпотентности при импорте: рег. номер на источнике не уникален
+    source_id = db.Column(db.String(32))
+    __table_args__ = (
+        db.UniqueConstraint("direction", "source_id", name="uq_correspondence_direction_source"),
+    )
     reg_number = db.Column(db.String(32), nullable=False)
     reg_date = db.Column(db.Date, nullable=False, index=True)
     correspondent = db.Column(db.String(250), nullable=False)         # организация-контрагент
@@ -201,6 +210,9 @@ class Employee(db.Model):
     __tablename__ = "employees"
 
     id = db.Column(db.Integer, primary_key=True)
+    # идентификатор карточки на старом портале (SharePoint item ID) — ключ
+    # идемпотентности при импорте
+    source_id = db.Column(db.String(32), index=True)
     full_name = db.Column(db.String(160), nullable=False, index=True)
     department_id = db.Column(db.Integer, db.ForeignKey("departments.id"))
     position_id = db.Column(db.Integer, db.ForeignKey("positions.id"))
@@ -214,10 +226,15 @@ class Employee(db.Model):
     photo_file = db.Column(db.String(255))  # имя файла в PHOTOS_DIR (instance/photos)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    # непосредственный руководитель (на портале — поле «Руководитель» карточки
+    # DocLib3). По нему восстанавливается иерархия отделов.
+    manager_id = db.Column(db.Integer, db.ForeignKey("employees.id"), index=True)
 
     department = db.relationship("Department", back_populates="employees")
     position = db.relationship("Position", back_populates="employees")
     user = db.relationship("User", back_populates="employee")
+    manager = db.relationship("Employee", remote_side=[id], foreign_keys=[manager_id],
+                              backref=db.backref("subordinates", lazy="dynamic"))
 
 
 class Announcement(db.Model):
@@ -226,6 +243,9 @@ class Announcement(db.Model):
     __tablename__ = "announcements"
 
     id = db.Column(db.Integer, primary_key=True)
+    # идентификатор записи на старом портале (SharePoint item ID) — ключ
+    # идемпотентности при импорте
+    source_id = db.Column(db.String(32), index=True)
     title = db.Column(db.String(200), nullable=False)
     body = db.Column(db.Text, nullable=False, default="")
     is_important = db.Column(db.Boolean, nullable=False, default=False)
@@ -244,6 +264,9 @@ class PolicyDocument(db.Model):
     __tablename__ = "policy_documents"
 
     id = db.Column(db.Integer, primary_key=True)
+    # идентификатор записи на старом портале (SharePoint item ID) — ключ
+    # идемпотентности при импорте: номера документов повторяются
+    source_id = db.Column(db.String(32), index=True)
     number = db.Column(db.String(32))                     # «Номер» (173)
     doc_type = db.Column(db.String(48), nullable=False)   # «ТИП Документа»: Положение / ПРОЦЕДУРА / ИНФОРМ.ЗАПИСЬ
     section = db.Column(db.String(160))                   # «ДОКУМЕНТ»: Общие правила работы ГК
@@ -267,6 +290,9 @@ class Duty(db.Model):
     __tablename__ = "duties"
 
     id = db.Column(db.Integer, primary_key=True)
+    # идентификатор записи на старом портале (SharePoint item ID) — ключ
+    # идемпотентности при импорте: названия на источнике обрезаны
+    source_id = db.Column(db.String(32), index=True)
     title = db.Column(db.String(250), nullable=False, index=True)  # функция
     department_name = db.Column(db.String(160))           # «ОТДЕЛ»
     responsible_position = db.Column(db.String(160))      # «Ответственный» (должность)

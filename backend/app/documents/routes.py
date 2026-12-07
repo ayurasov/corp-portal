@@ -7,7 +7,7 @@ from flask import jsonify, make_response, request, session
 from app.auth.security import admin_required, login_required
 from app.documents import documents_bp
 from app.extensions import db
-from app.models import DocumentFile, User
+from app.models import DocumentFile, PolicyDocument, User
 from app.services import audit, document_service, notification_service
 
 
@@ -41,6 +41,8 @@ def _payload(d: DocumentFile) -> dict:
 @documents_bp.route("", methods=["GET"])
 @login_required
 def list_documents():
+    from app.table_query import apply_page, parse_page, parse_per_page, parse_sort
+
     query = DocumentFile.query
     q = (request.args.get("q") or "").strip()
     category = (request.args.get("category") or "").strip()
@@ -52,9 +54,18 @@ def list_documents():
     if policy_id:
         query = query.filter_by(policy_id=int(policy_id))
     user = _current_user()
-    items = [d for d in query.order_by(DocumentFile.title).all()
-             if document_service.can_see_document(user, d)]
-    return jsonify(items=[_payload(d) for d in items])
+    # видимость — условием запроса: иначе не посчитать общее число
+    query = query.filter(document_service.visible_documents_filter(user))
+    order, _sort_key, _sort_dir = parse_sort(
+        request.args,
+        {"title": DocumentFile.title, "size": DocumentFile.size,
+         "createdAt": DocumentFile.created_at, "category": DocumentFile.category},
+        default_key="title")
+    query = query.order_by(*order, DocumentFile.id.asc())
+    page = parse_page(request.args.get("page"))
+    per_page = parse_per_page(request.args.get("perPage"))
+    items, meta = apply_page(query, page=page, per_page=per_page)
+    return jsonify(items=[_payload(d) for d in items], **meta)
 
 
 @documents_bp.route("/export", methods=["GET"])
@@ -182,6 +193,49 @@ def upload():
     except document_service.DocumentStorageError as e:
         db.session.rollback()
         return jsonify(error="invalid_file", message=str(e)), 400
+
+
+@documents_bp.route("/<int:doc_id>", methods=["PATCH"])
+@admin_required
+def update(doc_id):
+    """Правка карточки документа: название, категория, привязка к положению.
+
+    Сам файл не заменяется — для этого документ загружают заново:
+    подменять содержимое у уже разосланного документа опаснее, чем
+    завести новую версию.
+    """
+    d = db.session.get(DocumentFile, doc_id)
+    if d is None:
+        return jsonify(error="not_found", message="Документ не найден"), 404
+    data = request.get_json(silent=True) or {}
+    changed = []
+    if "title" in data:
+        title = (data.get("title") or "").strip()
+        if not title:
+            return jsonify(error="invalid_request", message="Укажите название"), 400
+        if title[:255] != d.title:
+            changed.append("title")
+        d.title = title[:255]
+    if "category" in data:
+        category = (data.get("category") or "").strip()[:120]
+        if category != (d.category or ""):
+            changed.append("category")
+        d.category = category or None
+    if "policyId" in data:
+        policy_id = data.get("policyId")
+        try:
+            policy_id = int(policy_id) if policy_id not in (None, "") else None
+        except (TypeError, ValueError):
+            return jsonify(error="invalid_request", message="Некорректный номер положения"), 400
+        if policy_id is not None and db.session.get(PolicyDocument, policy_id) is None:
+            return jsonify(error="invalid_request", message="Положение не найдено"), 400
+        if policy_id != d.policy_id:
+            changed.append("policyId")
+        d.policy_id = policy_id
+    db.session.commit()
+    audit.log("documents.updated", "document", d.id,
+              details={"fields": ",".join(changed) or "-"})
+    return jsonify(_payload(d))
 
 
 @documents_bp.route("/<int:doc_id>", methods=["DELETE"])
