@@ -35,7 +35,7 @@ await page.waitForSelector('.sidebar', { timeout: 15000 })
 ok('логин')
 
 // 1. Все разделы открываются без ошибок
-const pages = ['/', '/employees', '/structure', '/announcements', '/documents',
+const pages = ['/home', '/employees', '/structure', '/announcements', '/documents',
   '/correspondence', '/calendar', '/policies', '/duties', '/products',
   '/analytics', '/guide', '/admin']
 for (const p of pages) {

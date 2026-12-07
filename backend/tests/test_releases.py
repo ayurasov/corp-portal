@@ -98,5 +98,8 @@ def test_real_releases_file_is_fully_parsed():
     # обрезанный пункт не должен заканчиваться «висячим» предлогом/запятой
     for entry in items:
         text_value = entry["text"].strip()
-        assert text_value, "пустой пункт"
-        assert not text_value.endswith(","), f"пункт обрезан: {text_value!r}"
+        lead_value = (entry.get("lead") or "").strip()
+        # пункт может состоять только из выделенного зачина — это целый пункт
+        assert text_value or lead_value, "пустой пункт"
+        tail = text_value or lead_value
+        assert not tail.endswith(","), f"пункт обрезан: {tail!r}"

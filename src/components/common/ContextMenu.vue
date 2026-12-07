@@ -133,4 +133,15 @@ onBeforeUnmount(() => {
 .context-item:disabled { opacity: 0.45; cursor: default; }
 .context-item.danger { color: var(--color-danger); }
 .context-divider { margin: 4px 6px; border: 0; border-top: 1px solid var(--color-border); }
+
+/* Телефон: меню не шире экрана и прокручивается, пункты — крупные (эталон style.css:126-129) */
+@media (max-width: 768px) {
+  .context-menu {
+    width: min(320px, calc(100vw - 16px));
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
+  .context-item { min-height: 44px; }
+}
 </style>

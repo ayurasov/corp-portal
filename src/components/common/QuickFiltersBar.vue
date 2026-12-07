@@ -10,7 +10,7 @@
  * items — [{ id, label, count?, active? }]; modelValue — id активного фильтра
  * ('' — все). События: update:modelValue (id), update:search (строка поиска).
  */
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import AppIcon from './AppIcon.vue'
 
@@ -32,6 +32,17 @@ const summary = computed(() => {
   return `Показано ${props.filteredCount} из ${props.totalCount}`
 })
 
+/** Счётчик для свёрнутой мобильной панели (эталон QuickFiltersBar.vue:128-134). */
+const mobileCountLabel = computed(
+  () => `Показано ${props.filteredCount} из ${props.totalCount}`,
+)
+
+/* На телефоне панель фильтров сворачивается: показываем только счётчик и кнопку. */
+const mobileQuery = '(max-width: 768px)'
+const isMobile = ref(typeof window !== 'undefined' && window.matchMedia(mobileQuery).matches)
+const filtersOpen = ref(!isMobile.value)
+let mobileMedia = null
+
 function isActive(item) {
   return item.active === true || String(item.id) === String(props.modelValue)
 }
@@ -40,11 +51,43 @@ function isActive(item) {
 function pick(item) {
   emit('update:modelValue', isActive(item) ? '' : String(item.id))
 }
+
+/** Смена ширины окна: на десктопе панель всегда раскрыта. */
+function syncMobileMode(event) {
+  isMobile.value = event.matches
+  filtersOpen.value = !event.matches
+}
+
+onMounted(() => {
+  mobileMedia = window.matchMedia(mobileQuery)
+  syncMobileMode(mobileMedia)
+  if (mobileMedia.addEventListener) mobileMedia.addEventListener('change', syncMobileMode)
+  else mobileMedia.addListener(syncMobileMode)
+})
+onBeforeUnmount(() => {
+  if (!mobileMedia) return
+  if (mobileMedia.removeEventListener) mobileMedia.removeEventListener('change', syncMobileMode)
+  else mobileMedia.removeListener(syncMobileMode)
+})
 </script>
 
 <template>
-  <div class="quick-filters-bar card">
-    <div class="filters-row">
+  <div class="quick-filters-bar card" :class="{ 'is-mobile': isMobile, 'filters-open': filtersOpen }">
+    <div v-if="isMobile" class="mobile-filter-summary">
+      <span class="mobile-filter-count" data-testid="mobile-filter-count">{{ mobileCountLabel }}</span>
+      <button
+        type="button"
+        class="mobile-filters-toggle"
+        :aria-expanded="filtersOpen"
+        aria-controls="quick-filters-settings"
+        @click="filtersOpen = !filtersOpen"
+      >
+        <AppIcon name="list" :size="16" /> Фильтры
+        <AppIcon :name="filtersOpen ? 'chevronUp' : 'chevronDown'" :size="14" />
+      </button>
+    </div>
+
+    <div v-show="!isMobile || filtersOpen" id="quick-filters-settings" class="filters-row">
       <div class="filter-group" role="group" aria-label="Быстрые фильтры">
         <button
           v-for="item in items"
@@ -87,11 +130,12 @@ function pick(item) {
 </template>
 
 <style scoped>
-.quick-filters-bar { display: flex; padding: 8px 10px; margin-bottom: 12px; }
+.quick-filters-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; margin-bottom: 12px; }
 .filters-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; min-width: 0; }
+/* Группа фильтров — общий вид эталона линейки (todo-planner QuickFiltersBar.vue:203) */
 .filter-group {
-  display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md);
-  background: var(--color-bg); flex-wrap: wrap;
+  display: flex; gap: 2px; padding: 2px; border-radius: 8px;
+  background: #eef1f7; flex-wrap: wrap;
 }
 .filter-btn {
   display: inline-flex; align-items: center; gap: 5px;
@@ -122,10 +166,32 @@ function pick(item) {
 }
 .filters-summary { margin-left: auto; font-size: 12px; color: var(--color-text-muted); white-space: nowrap; }
 
+/* Тёмная тема: светлый литерал #eef1f7 заменяем на тёмную поверхность */
+html[data-theme='dark'] .filter-group { background: #1f2734; }
+html[data-theme='dark'] .filter-btn.active { background: #2b3543; }
+
+/* Свёрнутая панель на телефоне: счётчик + кнопка «Фильтры» */
+.mobile-filter-summary { display: none; }
+
 @media (max-width: 768px) {
   .quick-search { order: -1; width: 100%; min-width: 100%; min-height: 44px; box-sizing: border-box; }
   .quick-search input { font-size: 16px; }
   .filter-btn { min-height: 36px; padding-inline: 9px; font-size: 13px; }
   .filters-summary { margin-left: 0; }
+  .mobile-filter-summary {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; min-height: 44px; width: 100%;
+  }
+  .mobile-filter-count {
+    min-width: 0; font-size: 14px; font-weight: 600; color: var(--color-text-muted); white-space: nowrap;
+  }
+  .mobile-filters-toggle {
+    min-height: 44px; padding: 0 12px;
+    border: 1px solid var(--color-border); border-radius: 10px;
+    background: var(--color-surface); color: var(--color-text);
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  .mobile-filters-toggle:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 }
 </style>

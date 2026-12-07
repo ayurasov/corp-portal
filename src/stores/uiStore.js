@@ -16,6 +16,9 @@ export const useUiStore = defineStore('ui', {
     sidebarCollapsed: localStorage.getItem('cp.sidebarCollapsed') === '1',
     theme: initialTheme(),
     mobileNavigationOpen: false,
+    // Состояние свёрнутого сайдбара до открытия мобильного меню: пока меню
+    // открыто, сайдбар развёрнут, после закрытия возвращаем прежнее состояние
+    desktopSidebarCollapsedBeforeMobile: null,
     employeePanelId: null,
     policyPanelId: null,
     lightbox: null, // { src, title, downloadName }
@@ -33,9 +36,36 @@ export const useUiStore = defineStore('ui', {
       this.sidebarCollapsed = !this.sidebarCollapsed
       localStorage.setItem('cp.sidebarCollapsed', this.sidebarCollapsed ? '1' : '0')
     },
+    /**
+     * Открыть мобильное меню: сайдбар разворачивается на всю ширину,
+     * чтобы пункты читались (эталон todo-planner).
+     */
+    openMobileNavigation() {
+      if (this.mobileNavigationOpen) return
+      this.desktopSidebarCollapsedBeforeMobile = this.sidebarCollapsed
+      this.sidebarCollapsed = false
+      this.mobileNavigationOpen = true
+    },
+    /** Закрыть мобильное меню и вернуть прежнее состояние свёрнутого сайдбара */
+    closeMobileNavigation() {
+      if (!this.mobileNavigationOpen) return
+      this.mobileNavigationOpen = false
+      if (this.desktopSidebarCollapsedBeforeMobile !== null) {
+        this.sidebarCollapsed = this.desktopSidebarCollapsedBeforeMobile
+      }
+      this.desktopSidebarCollapsedBeforeMobile = null
+    },
+    toggleMobileNavigation() {
+      if (this.mobileNavigationOpen) this.closeMobileNavigation()
+      else this.openMobileNavigation()
+    },
+    /**
+     * Прежний переключатель состояния (вызывается из AppTopBar.vue):
+     * открытие и закрытие теперь с восстановлением сайдбара.
+     */
     setMobileNavigation(open) {
-      this.mobileNavigationOpen = open
-      document.body.classList.toggle('mobile-navigation-open', open)
+      if (open) this.openMobileNavigation()
+      else this.closeMobileNavigation()
     },
     openEmployee(id) {
       this.employeePanelId = id

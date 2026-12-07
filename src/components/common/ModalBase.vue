@@ -144,4 +144,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .detail-modal.fullscreen.fill {
   height: 100dvh;
 }
+
+/* Мобильный телефон: отступы под вырез экрана и «домашнюю» полосу
+   (эталон todo-planner/src/style.css:139-149). */
+@media (max-width: 768px) {
+  .panel-header {
+    padding-top: calc(10px + env(safe-area-inset-top));
+    padding-right: calc(12px + env(safe-area-inset-right));
+    padding-left: calc(12px + env(safe-area-inset-left));
+  }
+  .panel-body {
+    padding-right: calc(12px + env(safe-area-inset-right));
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    padding-left: calc(12px + env(safe-area-inset-left));
+    /* Прокрутка тела окна не «прокидывается» на страницу под окном */
+    overscroll-behavior: contain;
+  }
+}
 </style>

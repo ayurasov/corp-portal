@@ -15,15 +15,59 @@ const catalogue = ref([])
 const settings = ref({})
 
 let timer = null
+/** Признак активного запроса: две ленты не должны приходить одновременно */
+let inFlight = false
+
+/**
+ * Обновление ленты уведомлений.
+ * Запросы не накладываются друг на друга: пока предыдущий не завершился,
+ * новый не стартует — иначе устаревший ответ затирал бы свежий.
+ */
+async function refresh() {
+  if (inFlight) return
+  inFlight = true
+  try {
+    await notifications.fetch()
+  } finally {
+    inFlight = false
+  }
+}
+
+/** На скрытой вкладке опрос не нужен — лента обновится при возврате. */
+function isTabVisible() {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden'
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') refresh()
+}
+
+function onWindowFocus() {
+  refresh()
+}
+
 onMounted(() => {
-  notifications.fetch()
-  timer = setInterval(() => notifications.fetch(), 60000)
+  refresh()
+  timer = setInterval(() => {
+    if (isTabVisible()) refresh()
+  }, 60000)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('focus', onWindowFocus)
 })
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('focus', onWindowFocus)
+})
 
 function toggle() {
   open.value = !open.value
-  if (open.value) notifications.fetch()
+  if (open.value) refresh()
+}
+
+/** Клик по уведомлению (мышь или клавиатура) — отмечает его прочитанным. */
+function openNotification(n) {
+  if (!n.read) notifications.markRead(n.id)
 }
 
 function fmt(iso) {
@@ -82,7 +126,9 @@ async function saveSettings() {
           :class="{ unread: !n.read }"
           role="button"
           tabindex="0"
-          @click="!n.read && notifications.markRead(n.id)"
+          @click="openNotification(n)"
+          @keydown.enter.prevent="openNotification(n)"
+          @keydown.space.prevent="openNotification(n)"
         >
           <div class="notif-title">{{ n.title }}</div>
           <div v-if="n.body" class="notif-body">{{ n.body }}</div>
@@ -115,6 +161,8 @@ async function saveSettings() {
 .notif-item { padding: 10px 12px; border-bottom: 1px solid var(--color-border); cursor: pointer; }
 .notif-item:last-child { border-bottom: 0 }
 .notif-item:hover { background: #f0f2f8; }
+/* Фокус с клавиатуры должен быть виден на элементе ленты */
+.notif-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .notif-item.unread { background: #eef3ff; }
 .notif-item.unread:hover { background: #e4ebfd; }
 .notif-title { font-size: 13px; font-weight: 600; }

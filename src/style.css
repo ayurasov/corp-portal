@@ -19,6 +19,8 @@
   --radius-md: 10px;
   --shadow-1: 0 1px 3px rgba(20, 25, 40, 0.06);
   --shadow-2: 0 6px 20px rgba(20, 25, 40, 0.10);
+  /* фон групп (переключатель вида, панель быстрых фильтров) — как в эталоне линейки */
+  --color-group-bg: #eef1f7;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
@@ -98,6 +100,11 @@ select { background-color: var(--color-surface); color: var(--color-text); }
   color: var(--color-text);
 }
 .input:focus, .select:focus { outline: 2px solid rgba(79, 124, 255, 0.25); border-color: var(--color-primary); }
+/* Видимый фокус с клавиатуры — единый для полей и кнопок (эталон линейки) */
+.btn:focus-visible, .input:focus-visible, .select:focus-visible, .nav-item:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
 .field label { font-size: 12px; color: var(--color-text-muted); }
 
@@ -126,7 +133,9 @@ select { background-color: var(--color-surface); color: var(--color-text); }
   font-size: 13.5px; white-space: nowrap;
 }
 .nav-item:hover { background: #f0f2f8; }
-.nav-item.active { background: #e6ecff; color: var(--color-primary-dark); font-weight: 600; }
+/* Активный пункт: класс router-link-active (подсветка не сбивается глубокими
+   ссылками вида ?employee=<id>) и старый .active — для совместимости */
+.nav-item.active, .nav-item.router-link-active { background: #e6ecff; color: var(--color-primary-dark); font-weight: 600; }
 .nav-item .tag { margin-left: auto; }
 .sidebar .collapse-btn { margin: 10px; justify-content: center; }
 .sidebar-footer { padding: 12px 14px; border-top: 1px solid var(--color-border); display: flex; align-items: center; gap: 10px; }
@@ -235,10 +244,11 @@ table.grid tbody tr:hover td { background: #f8fafc; }
 .chip button:hover { background: rgba(56, 96, 224, 0.15); }
 
 /* --- Переключатель режима --- */
-.view-toggle { display: inline-flex; border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; background: var(--color-surface); }
-.view-toggle button { border: 0; background: transparent; padding: 6px 11px; font-size: 12.5px; color: var(--color-text-muted); display: inline-flex; gap: 5px; align-items: center; }
-.view-toggle button.active { background: #e6ecff; color: var(--color-primary-dark); font-weight: 600; }
-.view-toggle button + button { border-left: 1px solid var(--color-border); }
+/* Единый вид с эталоном линейки: сегмент на общем фоне, активный — «приподнят». */
+.view-toggle { display: inline-flex; gap: 2px; border: none; border-radius: 8px; padding: 2px; background: var(--color-group-bg); overflow: visible; }
+.view-toggle button { border: none; background: transparent; padding: 5px 12px; border-radius: 6px; font-size: 12.5px; color: var(--color-text-muted); display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.view-toggle button + button { border-left: none; }
+.view-toggle button.active { background: var(--color-surface); color: var(--color-text); font-weight: 600; box-shadow: var(--shadow-1); }
 
 /* --- Главная: виджеты --- */
 .home-grid { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(260px, 1fr); gap: 14px; align-items: start; }
@@ -275,6 +285,24 @@ table.grid tbody tr:hover td { background: #f8fafc; }
 .muted { color: var(--color-text-muted); }
 .spinner-wrap { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--color-text-muted); gap: 10px; }
 
+/* --- Экраны загрузки и ошибки (каркас приложения) --- */
+.app-loading {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 100vh; min-height: 100dvh;
+  color: var(--color-text-muted); font-size: 14px;
+}
+.load-error-screen {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 100vh; min-height: 100dvh;
+  background: var(--color-bg);
+}
+.load-error-card {
+  width: min(380px, calc(100vw - 32px)); padding: 24px;
+  display: flex; flex-direction: column; gap: 12px; text-align: center;
+}
+.load-error-card h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.load-error-card p { margin: 0; font-size: 13px; }
+
 /* --- Тосты --- */
 .toast-viewport { position: fixed; z-index: 400; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; }
 .toast { display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-radius: var(--radius-sm); box-shadow: var(--shadow-2); background: var(--color-surface); font-size: 13px; min-width: 240px; }
@@ -288,6 +316,7 @@ html[data-theme='dark'] {
   --color-surface: #1a2029;
   --color-border: #2c3542;
   --color-text: #e6eaf2;
+  --color-group-bg: #1f2734;
   --color-text-muted: #9aa5b5;
   --color-primary: #6b93ff;
   --color-primary-dark: #8aa9ff;
@@ -301,7 +330,7 @@ html[data-theme='dark'] {
 html[data-theme='dark'] .btn:hover { background: #232b37; border-color: #3a4657; }
 html[data-theme='dark'] .btn-ghost:hover { background: #232b37; }
 html[data-theme='dark'] .nav-item:hover { background: #232b37; }
-html[data-theme='dark'] .nav-item.active { background: #24304a; }
+html[data-theme='dark'] .nav-item.active, html[data-theme='dark'] .nav-item.router-link-active { background: #24304a; }
 html[data-theme='dark'] .badge-low { background: #262e3a; color: #9aa5b5; }
 html[data-theme='dark'] .badge-medium { background: #24304a; color: #8aa9ff; }
 html[data-theme='dark'] .badge-high { background: #453526; color: #f0b45c; }
@@ -315,7 +344,7 @@ html[data-theme='dark'] .notif-item:hover { background: #232b37; }
 html[data-theme='dark'] .notif-item.unread { background: #20293e; }
 html[data-theme='dark'] .search-result:hover { background: #232b37; }
 html[data-theme='dark'] .current-user:hover { background: #232b37; }
-html[data-theme='dark'] .view-toggle button.active { background: #24304a; }
+html[data-theme='dark'] .view-toggle button.active { background: #2b3543; color: var(--color-text); }
 html[data-theme='dark'] .page-number:hover:not(:disabled) { background: #24304a; border-color: var(--color-primary); color: var(--color-primary-dark); }
 html[data-theme='dark'] .page-number.active { background: var(--color-primary); border-color: var(--color-primary); color: #10151f; }
 html[data-theme='dark'] select { background-color: var(--color-surface); }
@@ -332,9 +361,15 @@ html[data-theme='dark'] select { background-color: var(--color-surface); }
     width: min(86vw, 320px) !important; height: 100vh;
     transform: translateX(-105%); transition: transform 0.2s ease, box-shadow 0.2s ease !important; box-shadow: none;
   }
+  /* Высота видимой области, а не окна: адресная строка не срезает меню */
+  @supports (height: 100dvh) { .sidebar { height: 100dvh; } }
   .sidebar.mobile-open { transform: translateX(0); box-shadow: 12px 0 32px rgba(20, 25, 40, 0.2); }
   .sidebar .collapse-btn { display: none !important; }
   .sidebar .nav-item { min-height: 44px; }
+
+  /* Затемнение под меню рисует App.vue (вне области, которая становится
+     неактивной при открытом меню) — копия внутри шапки не нужна */
+  .app-main .mobile-nav-backdrop { display: none; }
 
   .mobile-nav-trigger {
     position: fixed; z-index: 80; top: calc(6px + env(safe-area-inset-top)); left: calc(8px + env(safe-area-inset-left));
@@ -347,6 +382,10 @@ html[data-theme='dark'] select { background-color: var(--color-surface); }
   .topbar .search-wrap { order: 2; flex: 0 0 100%; width: 100%; }
   .topbar .search-dropdown { position: fixed; z-index: 110; top: calc(112px + env(safe-area-inset-top)); right: 12px; left: 12px; width: auto; }
   .topbar .current-user-name { display: none; }
+  /* Кнопки шапки — крупная цель касания (эталон линейки) */
+  .topbar .topbar-actions { min-height: 44px; gap: 8px; }
+  .topbar .topbar-actions .btn, .topbar .icon-btn, .topbar .current-user { min-height: 44px !important; }
+  .topbar .icon-btn, .topbar .topbar-actions .btn-icon { min-width: 44px !important; justify-content: center; }
 
   .panel-overlay { padding: 0; align-items: stretch; background: var(--color-surface); }
   .detail-modal { width: 100vw; height: 100vh; max-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }

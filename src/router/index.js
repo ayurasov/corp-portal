@@ -2,13 +2,21 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 import { repo } from '../repositories'
 import { useAuthStore } from '../stores/authStore'
+import { useToastStore } from '../stores/toastStore'
+
+// Последний рабочий раздел пользователя: корень приложения открывает его
+// (паттерн todo-planner). Публичные экраны не запоминаем.
+const LAST_ROUTE_KEY = 'cp.lastRoute'
 
 const routes = [
-  { path: '/login', name: 'login', component: () => import('../views/LoginView.vue') },
+  // Корень ведёт на последний рабочий раздел (запоминается в afterEach),
+  // а не всегда на «Главную»
+  { path: '/', redirect: (to) => rootRedirect(to) },
+  { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
   // Мастер первого запуска (фаза 14): пустая база → организация и администратор
-  { path: '/setup', name: 'setup', component: () => import('../views/SetupView.vue') },
+  { path: '/setup', name: 'setup', component: () => import('../views/SetupView.vue'), meta: { public: true } },
   {
-    path: '/',
+    path: '/home',
     name: 'home',
     component: () => import('../views/HomeView.vue'),
     meta: { title: 'Главная' },
@@ -93,6 +101,30 @@ const router = createRouter({
   routes,
 })
 
+/** Известный маршрут (не заглушка «/:pathMatch(.*)*») */
+function isKnownPath(path) {
+  const resolved = router.resolve(path)
+  return resolved.matched.length > 0 && Boolean(resolved.name)
+}
+
+/**
+ * Куда ведёт корень: на последний рабочий раздел пользователя.
+ * Параметры адреса (глубокие ссылки ?employee=, ?department=, ?manager=)
+ * переносятся на восстановленный раздел.
+ */
+function rootRedirect(to) {
+  const saved = localStorage.getItem(LAST_ROUTE_KEY) || ''
+  const path = saved.split('?')[0]
+  const target = path && path !== '/' && isKnownPath(path) ? path : '/home'
+  return { path: target, query: to.query, hash: to.hash }
+}
+
+// Последняя не-публичная страница: после входа и открытия корня приложение
+// возвращается на неё, а не всегда на «Главную»
+router.afterEach((to) => {
+  if (!to.meta?.public && to.path !== '/') localStorage.setItem(LAST_ROUTE_KEY, to.path)
+})
+
 // Состояние первого запуска спрашиваем один раз за сессию: после настройки
 // мастер закрывается на сервере, флаг кэшируется до перезагрузки страницы
 let setupState = null
@@ -107,17 +139,43 @@ async function loadSetupState() {
   return setupState
 }
 
+/** Понятное локальное сообщение о закрытом разделе */
+function notifyAccessDenied(sectionTitle, requirement) {
+  useToastStore().push(
+    requirement
+      ? `Раздел «${sectionTitle}» недоступен: нужно полномочие «${requirement}»`
+      : `Раздел «${sectionTitle}» доступен только пользователям с ролью «Администратор»`,
+    'error',
+    6000,
+  )
+}
+
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   const setup = await loadSetupState()
   if (!setup.configured && to.name !== 'setup') return { name: 'setup' }
   if (setup.configured && to.name === 'setup') return { name: 'login' }
   if (!auth.loaded) await auth.bootstrap()
-  if (to.name !== 'login' && !auth.isAuthenticated) {
+  // Публичные экраны (вход, мастер настройки) не требуют сессии
+  const isPublic = to.meta?.public === true
+  if (!isPublic && !auth.isAuthenticated) {
     return { name: 'login', query: to.fullPath !== '/' ? { redirect: to.fullPath } : {} }
   }
-  if (to.name === 'login' && auth.isAuthenticated) return { name: 'home' }
-  if (to.meta.requiresAdmin && !auth.isAdmin) return { name: 'home' }
+  if (isPublic && auth.isAuthenticated && to.name === 'login') return { name: 'home' }
+  const sectionTitle = to.meta?.title || to.name || to.path
+  if (to.meta?.requiresAdmin && !auth.isAdmin) {
+    notifyAccessDenied(sectionTitle)
+    return { name: 'home' }
+  }
+  // Раздел, открытый владельцу полномочия (users.manage, org.manage и т. п.)
+  const required = to.meta?.requiresCapability
+  if (required) {
+    const capabilities = Array.isArray(required) ? required : [required]
+    if (!capabilities.some((capability) => auth.can(capability))) {
+      notifyAccessDenied(sectionTitle, capabilities.join('» или «'))
+      return { name: 'home' }
+    }
+  }
   document.title = to.meta.title ? `${to.meta.title} — Корпоративный портал` : 'Корпоративный портал'
 })
 

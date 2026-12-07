@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import AppIcon from './common/AppIcon.vue'
@@ -21,20 +21,43 @@ const passwordOpen = ref(false)
 // Фаза 12: глобальный поиск на сервере (/api/search) — сотрудники, положения,
 // извещения, корреспонденция; отклик после 300 мс паузы набора
 const searchResults = ref(null)
+/** Фокус в поле поиска — по нему показывается выпадающий список */
+const searchFocused = ref(false)
+/** Идёт ли запрос поиска (показываем «Ищем…») */
+const searchLoading = ref(false)
+/** Поиск уже выполнялся и результат получен (пусто или нет) */
+const searchDone = ref(false)
+const searchInputEl = ref(null)
 let searchTimer = null
+/** Порядковый номер запроса: устаревший ответ не должен затирать свежий */
+let searchSeq = 0
 
 watch(query, (value) => {
   clearTimeout(searchTimer)
   const q = value.trim()
+  const seq = ++searchSeq
   if (q.length < 2) {
     searchResults.value = null
+    searchLoading.value = false
+    searchDone.value = false
     return
   }
+  // Пока идёт пауза набора — поиск уже «в работе», показываем состояние загрузки
+  searchLoading.value = true
+  searchDone.value = false
   searchTimer = setTimeout(async () => {
     try {
-      searchResults.value = await repo.search(q)
+      const data = await repo.search(q)
+      if (seq !== searchSeq) return
+      searchResults.value = data
     } catch {
+      if (seq !== searchSeq) return
       searchResults.value = null
+    } finally {
+      if (seq === searchSeq) {
+        searchLoading.value = false
+        searchDone.value = true
+      }
     }
   }, 300)
 })
@@ -48,10 +71,31 @@ const hasResults = computed(() => {
   )
 })
 
+/** Выпадающий список поиска раскрыт, пока поле в фокусе и в нём есть текст */
+const searchExpanded = computed(() => searchFocused.value && Boolean(query.value))
+
+/** Подпись пустого состояния: подсказка, загрузка или «ничего не найдено» */
+const searchHint = computed(() => {
+  if (query.value.trim().length < 2) return 'Введите не менее 2 символов'
+  if (searchLoading.value) return 'Ищем…'
+  if (searchDone.value && !hasResults.value) return `Ничего не найдено по «${query.value.trim()}»`
+  return ''
+})
+
 function resetSearch() {
   clearTimeout(searchTimer)
+  searchSeq++
   query.value = ''
   searchResults.value = null
+  searchFocused.value = false
+  searchLoading.value = false
+  searchDone.value = false
+}
+
+/** Очистка поля по крестику: список закрывается, фокус остаётся в поле */
+function clearQuery() {
+  resetSearch()
+  searchInputEl.value?.focus()
 }
 
 function openEmployee(id) {
@@ -75,11 +119,41 @@ function openFile(f) {
   window.open(url, '_blank', 'noopener')
 }
 
+// --- Меню профиля ---
+function toggleUserMenu() {
+  menuOpen.value = !menuOpen.value
+}
+
+function closeUserMenu() {
+  menuOpen.value = false
+}
+
+function openPasswordChange() {
+  menuOpen.value = false
+  passwordOpen.value = true
+}
+
 async function logout() {
   menuOpen.value = false
   await auth.logout()
   router.push({ name: 'login' })
 }
+
+/** Esc закрывает открытое меню профиля, иначе — выпадающий список поиска */
+function onKeydown(event) {
+  if (event.key !== 'Escape') return
+  if (menuOpen.value) {
+    menuOpen.value = false
+    return
+  }
+  if (searchFocused.value) searchFocused.value = false
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  clearTimeout(searchTimer)
+})
 </script>
 
 <template>
@@ -88,87 +162,157 @@ async function logout() {
       class="mobile-nav-trigger"
       type="button"
       aria-label="Открыть меню"
-      @click="ui.setMobileNavigation(true)"
+      aria-controls="mobile-navigation"
+      :aria-expanded="ui.mobileNavigationOpen"
+      :tabindex="ui.mobileNavigationOpen ? -1 : 0"
+      @click="ui.openMobileNavigation()"
     >
       <AppIcon name="menu" :size="20" />
     </button>
 
-    <div v-click-outside="resetSearch" class="search-wrap">
+    <div v-click-outside="resetSearch" class="search-wrap" role="search">
       <AppIcon class="search-icon" name="search" :size="15" />
-      <input v-model="query" class="input" type="search" placeholder="Поиск по порталу…" aria-label="Глобальный поиск" />
-      <div v-if="hasResults" class="card search-dropdown scroll-thin">
-        <template v-if="searchResults.employees.length">
-          <div class="search-group-title">Сотрудники</div>
-          <div v-for="e in searchResults.employees" :key="`e${e.id}`" class="search-result" @click="openEmployee(e.id)">
-            <div class="avatar avatar-sm" :style="{ background: getAvatarColor(e.fullName) }">
-              <img v-if="e.photoUrl" :src="e.photoUrl" :alt="e.fullName">
-              <template v-else>{{ getInitials(e.fullName) }}</template>
-            </div>
-            <div style="min-width: 0">
-              <div style="font-size: 13px; font-weight: 600">{{ e.fullName }}</div>
-              <div class="muted" style="font-size: 12px">{{ e.position || e.department }}</div>
-            </div>
-          </div>
+      <input
+        ref="searchInputEl"
+        v-model="query"
+        class="input"
+        type="search"
+        placeholder="Поиск по порталу…"
+        aria-label="Глобальный поиск"
+        aria-controls="global-search-results"
+        :aria-expanded="searchExpanded"
+        autocomplete="off"
+        @focus="searchFocused = true"
+        @keydown.esc="searchFocused = false"
+      />
+      <button
+        v-if="query"
+        class="search-clear"
+        type="button"
+        aria-label="Очистить поиск"
+        title="Очистить"
+        @click="clearQuery"
+      >
+        <AppIcon name="close" :size="12" />
+      </button>
+      <div v-if="searchExpanded" id="global-search-results" class="card search-dropdown scroll-thin">
+        <template v-if="searchResults">
+          <template v-if="searchResults.employees.length">
+            <div class="search-group-title">Сотрудники</div>
+            <button
+              v-for="e in searchResults.employees"
+              :key="`e${e.id}`"
+              type="button"
+              class="search-result"
+              @click="openEmployee(e.id)"
+            >
+              <div class="avatar avatar-sm" :style="{ background: getAvatarColor(e.fullName) }">
+                <img v-if="e.photoUrl" :src="e.photoUrl" :alt="e.fullName">
+                <template v-else>{{ getInitials(e.fullName) }}</template>
+              </div>
+              <div style="min-width: 0">
+                <div style="font-size: 13px; font-weight: 600">{{ e.fullName }}</div>
+                <div class="muted" style="font-size: 12px">{{ e.position || e.department }}</div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.policies.length">
+            <div class="search-group-title">Положения</div>
+            <button
+              v-for="d in searchResults.policies"
+              :key="`p${d.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('policies', d.title)"
+            >
+              <AppIcon name="clipboard" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ d.title }}</div>
+                <div class="muted" style="font-size: 12px">{{ d.docType }}{{ d.number ? ` № ${d.number}` : '' }} · {{ d.actionStatus }}</div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.files.length">
+            <div class="search-group-title">Файлы</div>
+            <button
+              v-for="f in searchResults.files"
+              :key="`f${f.id}`"
+              type="button"
+              class="search-result"
+              @click="openFile(f)"
+            >
+              <AppIcon name="file" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ f.title }}</div>
+                <div class="muted search-ellipsis" style="font-size: 12px">{{ f.fileName }}</div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.duties.length">
+            <div class="search-group-title">Обязанности</div>
+            <button
+              v-for="d in searchResults.duties"
+              :key="`du${d.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('duties', d.title)"
+            >
+              <AppIcon name="list" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ d.title }}</div>
+                <div v-if="d.department" class="muted" style="font-size: 12px">{{ d.department }}</div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.events.length">
+            <div class="search-group-title">Календарь</div>
+            <button
+              v-for="ev in searchResults.events"
+              :key="`ev${ev.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('calendar')"
+            >
+              <AppIcon name="calendar" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ ev.title }}</div>
+                <div class="muted" style="font-size: 12px">{{ ev.startsOn }} · {{ ev.kind }}</div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.announcements.length">
+            <div class="search-group-title">Извещения</div>
+            <button
+              v-for="a in searchResults.announcements"
+              :key="`a${a.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('announcements')"
+            >
+              <AppIcon name="newspaper" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ a.title }}</div>
+              </div>
+            </button>
+          </template>
+          <template v-if="searchResults.correspondence.length">
+            <div class="search-group-title">Корреспонденция</div>
+            <button
+              v-for="c in searchResults.correspondence"
+              :key="`c${c.id}`"
+              type="button"
+              class="search-result"
+              @click="goToSection('correspondence', c.subject || c.correspondent, { direction: c.direction })"
+            >
+              <AppIcon name="mail" :size="18" />
+              <div style="min-width: 0">
+                <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ c.correspondent }}</div>
+                <div class="muted search-ellipsis" style="font-size: 12px">{{ c.regNumber }} от {{ c.regDate }}{{ c.subject ? ` — ${c.subject}` : '' }}</div>
+              </div>
+            </button>
+          </template>
         </template>
-        <template v-if="searchResults.policies.length">
-          <div class="search-group-title">Положения</div>
-          <div v-for="d in searchResults.policies" :key="`p${d.id}`" class="search-result" @click="goToSection('policies', d.title)">
-            <AppIcon name="clipboard" :size="18" />
-            <div style="min-width: 0">
-              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ d.title }}</div>
-              <div class="muted" style="font-size: 12px">{{ d.docType }}{{ d.number ? ` № ${d.number}` : '' }} · {{ d.actionStatus }}</div>
-            </div>
-          </div>
-        </template>
-        <template v-if="searchResults.files.length">
-          <div class="search-group-title">Файлы</div>
-          <div v-for="f in searchResults.files" :key="`f${f.id}`" class="search-result" @click="openFile(f)">
-            <AppIcon name="file" :size="18" />
-            <div style="min-width: 0">
-              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ f.title }}</div>
-              <div class="muted search-ellipsis" style="font-size: 12px">{{ f.fileName }}</div>
-            </div>
-          </div>
-        </template>
-        <template v-if="searchResults.duties.length">
-          <div class="search-group-title">Обязанности</div>
-          <div v-for="d in searchResults.duties" :key="`du${d.id}`" class="search-result" @click="goToSection('duties', d.title)">
-            <AppIcon name="list" :size="18" />
-            <div style="min-width: 0">
-              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ d.title }}</div>
-              <div v-if="d.department" class="muted" style="font-size: 12px">{{ d.department }}</div>
-            </div>
-          </div>
-        </template>
-        <template v-if="searchResults.events.length">
-          <div class="search-group-title">Календарь</div>
-          <div v-for="ev in searchResults.events" :key="`ev${ev.id}`" class="search-result" @click="goToSection('calendar')">
-            <AppIcon name="calendar" :size="18" />
-            <div style="min-width: 0">
-              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ ev.title }}</div>
-              <div class="muted" style="font-size: 12px">{{ ev.startsOn }} · {{ ev.kind }}</div>
-            </div>
-          </div>
-        </template>
-        <template v-if="searchResults.announcements.length">
-          <div class="search-group-title">Извещения</div>
-          <div v-for="a in searchResults.announcements" :key="`a${a.id}`" class="search-result" @click="goToSection('announcements')">
-            <AppIcon name="newspaper" :size="18" />
-            <div style="min-width: 0">
-              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ a.title }}</div>
-            </div>
-          </div>
-        </template>
-        <template v-if="searchResults.correspondence.length">
-          <div class="search-group-title">Корреспонденция</div>
-          <div v-for="c in searchResults.correspondence" :key="`c${c.id}`" class="search-result" @click="goToSection('correspondence', c.subject || c.correspondent, { direction: c.direction })">
-            <AppIcon name="mail" :size="18" />
-            <div style="min-width: 0">
-              <div class="search-ellipsis" style="font-size: 13px; font-weight: 600">{{ c.correspondent }}</div>
-              <div class="muted search-ellipsis" style="font-size: 12px">{{ c.regNumber }} от {{ c.regDate }}{{ c.subject ? ` — ${c.subject}` : '' }}</div>
-            </div>
-          </div>
-        </template>
+        <div v-if="searchHint" class="search-empty" role="status">{{ searchHint }}</div>
       </div>
     </div>
 
@@ -179,19 +323,26 @@ async function logout() {
         <AppIcon :name="ui.theme === 'dark' ? 'sun' : 'moon'" :size="16" />
       </button>
       <NotificationBell />
-      <div v-click-outside="() => (menuOpen = false)" style="position: relative">
-        <div class="current-user" role="button" tabindex="0" @click="menuOpen = !menuOpen" @keydown.enter="menuOpen = !menuOpen">
+      <div v-click-outside="closeUserMenu" style="position: relative">
+        <button
+          class="current-user"
+          type="button"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpen"
+          title="Меню профиля"
+          @click="toggleUserMenu"
+        >
           <span class="current-user-name">{{ getShortName(auth.user?.displayName) }}</span>
           <div class="avatar avatar-sm" :style="{ background: getAvatarColor(auth.user?.displayName) }">
             {{ getInitials(auth.user?.displayName) }}
           </div>
-        </div>
-        <div v-if="menuOpen" class="card" style="position: absolute; top: calc(100% + 6px); right: 0; z-index: 80; min-width: 210px; padding: 6px">
+        </button>
+        <div v-if="menuOpen" class="card user-menu" role="menu" aria-label="Профиль">
           <div class="muted" style="padding: 8px 10px; font-size: 12px">{{ auth.user?.email }}</div>
-          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" @click="menuOpen = false; passwordOpen = true">
+          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" role="menuitem" @click="openPasswordChange">
             <AppIcon name="shield" :size="15" /> Сменить пароль
           </button>
-          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" @click="logout">
+          <button class="btn btn-ghost" style="width: 100%; justify-content: flex-start" type="button" role="menuitem" @click="logout">
             <AppIcon name="logout" :size="15" /> Выйти
           </button>
         </div>
@@ -200,12 +351,43 @@ async function logout() {
   </header>
 
   <ChangePasswordModal v-if="passwordOpen" @close="passwordOpen = false" />
-
-  <button
-    v-if="ui.mobileNavigationOpen"
-    class="mobile-nav-backdrop"
-    type="button"
-    aria-label="Закрыть меню"
-    @click="ui.setMobileNavigation(false)"
-  />
 </template>
+
+<style scoped>
+/* Справа у поля поиска место под кнопку очистки */
+.search-wrap .input { padding-right: 30px; }
+/* Системный крестик браузера не нужен — своя кнопка очистки */
+.search-wrap .input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+
+/* Кнопка очистки поиска (эталон AppTopBar.vue:156) */
+.search-clear {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: center; justify-content: center;
+  border: none; background: none; padding: 3px; border-radius: 50%;
+  color: var(--color-text-muted); cursor: pointer;
+}
+.search-clear:hover { color: var(--color-text); background: var(--color-bg); }
+.search-clear:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
+
+/* Результаты поиска — настоящие кнопки: доступны с клавиатуры */
+.search-result {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 12px; border: none; background: none;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.search-result:hover { background: #f0f2f8; }
+.search-result:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+
+/* Пустое состояние поиска: «ищем…» / «ничего не найдено» */
+.search-empty {
+  padding: 14px; font-size: 12.5px; color: var(--color-text-muted); text-align: center;
+}
+
+/* Профиль — кнопка с выпадающим меню (эталон: aria-haspopup/aria-expanded) */
+.current-user { border: none; background: none; font: inherit; color: inherit; }
+.current-user:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.user-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 80;
+  min-width: 210px; padding: 6px;
+}
+</style>

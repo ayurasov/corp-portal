@@ -46,7 +46,7 @@ const emit = defineEmits(['close'])
 <template>
   <ModalBase title="Смена пароля" @close="emit('close')">
     <div v-if="isLdap" class="card card-pad" style="background: #fdf6ec; border-color: #f0d9b5; margin-bottom: 14px; font-size: 13px">
-      <AppIcon name="info" :size="14" style="vertical-align: -2px; color: var(--color-warning)" />
+      <AppIcon name="info" :size="14" style="display: inline-block; vertical-align: -2px; color: var(--color-warning)" />
       Ваша учётная запись управляется доменом — пароль меняется средствами домена.
     </div>
     <form v-else @submit.prevent="submit">

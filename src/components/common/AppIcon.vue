@@ -4,7 +4,9 @@
  * Перенесено из todo-planner/src/components/common/AppIcon.vue.
  * Использование: <AppIcon name="users" />
  */
-defineProps({
+import { computed } from 'vue'
+
+const props = defineProps({
   name: { type: String, required: true },
   size: { type: [Number, String], default: 16 },
 })
@@ -60,7 +62,52 @@ const PATHS = {
   alert: 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z',
   sidebarCollapse: 'M4 5h16v14H4V5ZM9 5v14M15 10l-2 2 2 2',
   newspaper: 'M4 4h13a1 1 0 0 1 1 1v14h2a1 1 0 0 0 1-1V8h-3M5 20h13M4 4v14a2 2 0 0 0 2 2M8 8h6M8 12h6',
+  // Копирование в буфер (карточка сотрудника — «Скопировать email/телефон»)
+  copy: 'M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3M6 8h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z',
+  // Вложения и файлы разделов портала
+  upload: 'M12 20V8m-5 5 5-5 5 5M5 4h14',
+  paperclip: 'm21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9',
+  image: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
+  // Метки и признаки записей
+  tag: 'M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2.8 12.8a2 2 0 0 1 0-2.8L10 2.8a2 2 0 0 1 1.4-.6H19a2 2 0 0 1 2 2v7.6a2 2 0 0 1-.4 1.4ZM7 7h.01',
+  flag: 'M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1ZM4 22v-7',
+  eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  // Архив и повтор действий
+  archive: 'M3 4h18a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4',
+  unarchive: 'M3 4h18a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM4 8v11a2 2 0 0 0 2 2h3M20 8v11a2 2 0 0 1-2 2h-3M12 21v-8M9 16l3-3 3 3',
+  repeat: 'm17 2 4 4-4 4M3 12V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 12v3a3 3 0 0 1-3 3H3',
+  undo: 'M4 10h9a5 5 0 0 1 0 10h-2M4 10l4-4M4 10l4 4',
+  // Представления данных и справка
+  table: 'M4 5h16v14H4zM4 10h16M4 15h16M10 5v14',
+  chart: 'M4 20V10M11 20V4M18 20v-7M3 20h18',
+  book: 'M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20M8 7h8M8 11h6',
+  help: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01',
 }
+
+// Имена иконок, о которых уже сообщили в консоль: предупреждение печатается один раз на имя.
+const warnedNames = new Set()
+
+/**
+ * Сообщает о потерянной иконке. Только в dev-режиме: в production лишний
+ * вывод в консоль не пишем.
+ */
+function warnUnknownIcon(name) {
+  if (!import.meta.env.DEV) return
+  if (warnedNames.has(name)) return
+  warnedNames.add(name)
+  console.warn(`[AppIcon] Иконка «${name}» не найдена в наборе PATHS`)
+}
+
+// Путь иконки: неизвестное имя не рисует «заглушку» (иначе теряются ошибки),
+// а оставляет пустой SVG и один раз сообщает об этом в консоль.
+const path = computed(() => {
+  const d = PATHS[props.name]
+  if (!d) {
+    warnUnknownIcon(props.name)
+    return ''
+  }
+  return d
+})
 </script>
 
 <template>
@@ -70,11 +117,17 @@ const PATHS = {
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    stroke-width="1.7"
+    stroke-width="1.6"
     stroke-linecap="round"
     stroke-linejoin="round"
+    class="app-icon"
     aria-hidden="true"
   >
-    <path :d="PATHS[name] || PATHS.info" />
+    <path :d="path" />
   </svg>
 </template>
+
+<style scoped>
+/* Значок не должен сжиматься во flex-контейнерах и не должен тянуть строку. */
+.app-icon { display: block; flex-shrink: 0; }
+</style>

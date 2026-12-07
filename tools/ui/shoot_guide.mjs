@@ -28,7 +28,7 @@ async function shot(path, name, { wait = 900, before = null } = {}) {
   console.log(`✓ ${name}`)
 }
 
-await shot('/', 'home')
+await shot('/home', 'home')
 await shot('/employees', 'employees')
 await shot('/structure', 'structure')
 await shot('/documents', 'documents')
