@@ -60,6 +60,8 @@ select { background-color: var(--color-surface); color: var(--color-text); }
 .btn-sm { padding: 3px 8px; font-size: 12px; gap: 4px; }
 .btn-danger { color: var(--color-danger); }
 .btn-icon { padding: 6px; width: 30px; height: 30px; gap: 0; }
+/* Компактная иконочная кнопка: .btn-icon ниже .btn-sm по порядку, поэтому размер нужен явно */
+.btn-icon.btn-sm { width: 26px; height: 26px; padding: 4px; }
 
 /* --- Поверхности --- */
 .card {
@@ -83,6 +85,8 @@ select { background-color: var(--color-surface); color: var(--color-text); }
 
 .fade-enter-active, .fade-leave-active { transition: opacity 0.18s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+/* Сдвиг соседей при удалении элемента из TransitionGroup (тосты) */
+.fade-move { transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s ease; }
 
 /* --- Поля --- */
 .input, .select {
@@ -359,7 +363,7 @@ html[data-theme='dark'] select { background-color: var(--color-surface); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar, .mobile-nav-backdrop, .fade-enter-active, .fade-leave-active { transition: none !important; }
+  .sidebar, .mobile-nav-backdrop, .fade-move, .fade-enter-active, .fade-leave-active { transition: none !important; }
 }
 
 .nav-badge { margin-left: auto; font-size: 10px; padding: 1px 6px; }
