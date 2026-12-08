@@ -348,6 +348,211 @@ if (await addButton.count()) {
   fail('интерфейс: не нашли кнопку «Добавить» в каталоге сотрудников')
 }
 
+// --- Порция 2б: функциональное подчинение и замещения ---
+const people = staff.data?.items || []
+const iso = (shiftDays) => new Date(Date.now() + shiftDays * 86400000).toISOString().slice(0, 10)
+const existingLines = (await api(page, '/reporting-lines?perPage=500')).data?.items || []
+const existingActing = (await api(page, '/acting?perPage=500')).data?.items || []
+const hasLine = (a, b) => existingLines.some((l) => l.employeeId === a && l.managerId === b)
+const hasActing = (a, b) => existingActing.some((x) => x.actingEmployeeId === a && x.forEmployeeId === b)
+
+/** Пара сотрудников, между которыми линия не создаст ни цикла, ни дубликата. */
+function pickPair() {
+  for (const e of people) {
+    if (!e.managerId) continue
+    const m = people.find((x) => x.id !== e.id && x.id !== e.managerId && x.managerId !== e.id
+      && !hasLine(e.id, x.id) && !hasLine(x.id, e.id) && !hasActing(e.id, x.id) && !hasActing(x.id, e.id))
+    if (m) return { sub: e, func: m }
+  }
+  return null
+}
+
+const linePair = pickPair()
+if (!linePair) {
+  fail('подчинение: не нашли пару сотрудников для проверки')
+} else {
+  const { sub, func } = linePair
+  const created = await api(page, '/reporting-lines', {
+    method: 'POST',
+    body: { employeeId: sub.id, managerId: func.id, startsAt: iso(-1), endsAt: iso(10), comment: 'проверка v1.8.0' },
+  })
+  const lineId = created.data?.id
+  created.status === 201 && lineId && created.data.active === true && created.data.managerId === func.id
+    ? ok(`подчинение: линия создана (${sub.fullName} → ${func.fullName}), период активен`)
+    : fail(`подчинение: создание вернуло ${created.status} — ${JSON.stringify(created.data)?.slice(0, 200)}`)
+
+  const duplicate = await api(page, '/reporting-lines', {
+    method: 'POST', body: { employeeId: sub.id, managerId: func.id },
+  })
+  duplicate.status === 409
+    ? ok('подчинение: повторная линия отклонена (409)')
+    : fail(`подчинение: повторная линия вернула ${duplicate.status}`)
+
+  const selfLine = await api(page, '/reporting-lines', {
+    method: 'POST', body: { employeeId: sub.id, managerId: sub.id },
+  })
+  selfLine.status === 400
+    ? ok('подчинение: подчинение самому себе отклонено (400)')
+    : fail(`подчинение: сам себе вернул ${selfLine.status}`)
+
+  const directLine = await api(page, '/reporting-lines', {
+    method: 'POST', body: { employeeId: sub.id, managerId: sub.managerId },
+  })
+  directLine.status === 400
+    ? ok('подчинение: непосредственный руководитель отклонён (400)')
+    : fail(`подчинение: непосредственный руководитель вернул ${directLine.status}`)
+
+  const reverse = await api(page, '/reporting-lines', {
+    method: 'POST', body: { employeeId: func.id, managerId: sub.id },
+  })
+  reverse.status === 409
+    ? ok('подчинение: встречная линия отклонена как цикл (409)')
+    : fail(`подчинение: встречная линия вернула ${reverse.status}`)
+
+  const third = people.find((x) => x.id !== sub.id && x.id !== func.id && x.id !== sub.managerId
+    && !hasLine(sub.id, x.id) && !hasLine(x.id, sub.id))
+  if (third) {
+    const badPeriod = await api(page, '/reporting-lines', {
+      method: 'POST',
+      body: { employeeId: sub.id, managerId: third.id, startsAt: iso(5), endsAt: iso(1) },
+    })
+    badPeriod.status === 400
+      ? ok('подчинение: окончание раньше начала отклонено (400)')
+      : fail(`подчинение: неверный период вернул ${badPeriod.status}`)
+  } else {
+    fail('подчинение: не нашли третьего сотрудника для проверки периода')
+  }
+
+  const list = await api(page, `/reporting-lines?employeeId=${sub.id}`)
+  list.status === 200 && (list.data?.items || []).some((l) => l.id === lineId)
+    ? ok('подчинение: линия видна в списке сотрудника')
+    : fail(`подчинение: в списке нет созданной линии — ${list.status}`)
+
+  const card = await api(page, `/employees/${sub.id}`)
+  const managers = card.data?.functionalManagers || []
+  card.status === 200 && managers.some((m) => m.id === func.id && m.active === true)
+    && typeof card.data?.functionalReports === 'number'
+    && Array.isArray(card.data?.actingFor) && Array.isArray(card.data?.actingBy)
+    ? ok('карточка: functionalManagers, functionalReports, actingFor и actingBy на месте')
+    : fail(`карточка: нет нужных полей — ${JSON.stringify(card.data)?.slice(0, 240)}`)
+
+  const managerCard = await api(page, `/employees/${func.id}`)
+  managerCard.data?.functionalReports >= 1
+    ? ok('карточка: у функционального руководителя виден счётчик подчинённых')
+    : fail(`карточка: functionalReports = ${managerCard.data?.functionalReports}`)
+
+  // --- Интерфейс: блок функциональных руководителей в карточке сотрудника ---
+  await page.goto(`${BASE}/employees`, { waitUntil: 'networkidle' })
+  const search = page.locator('main.app-content input[type="search"]').first()
+  await search.fill(sub.fullName)
+  const row = page.locator('.employee-card, tr.row-click').filter({ hasText: sub.fullName }).first()
+  await row.waitFor({ timeout: 15000 }).catch(() => null)
+  if (await row.count()) {
+    await row.click()
+    await page.waitForSelector('.detail-modal', { timeout: 15000 })
+    const modalText = (await page.locator('.detail-modal').innerText()) || ''
+    // заголовки блоков на экране набраны в верхнем регистре — сравниваем без учёта регистра
+    const hasBlock = await page.locator('.detail-modal .org-links').count()
+    hasBlock > 0 && modalText.toLowerCase().includes('функциональные руководители')
+      && modalText.includes(func.fullName)
+      ? ok('интерфейс: в карточке сотрудника виден функциональный руководитель')
+      : fail(`интерфейс: в карточке нет блока подчинения — ${modalText.slice(0, 200)}`)
+    await page.keyboard.press('Escape').catch(() => null)
+  } else {
+    fail(`интерфейс: не нашли сотрудника «${sub.fullName}» в каталоге`)
+  }
+
+  // --- Замещения ---
+  const actingPair = pickPair()
+  if (!actingPair) {
+    fail('замещение: не нашли пару сотрудников для проверки')
+  } else {
+    const { sub: acting, func: holder } = actingPair
+    const createdActing = await api(page, '/acting', {
+      method: 'POST',
+      body: {
+        actingEmployeeId: acting.id, forEmployeeId: holder.id,
+        startsAt: iso(-1), endsAt: iso(5), comment: 'отпуск',
+      },
+    })
+    const actingId = createdActing.data?.id
+    createdActing.status === 201 && actingId && createdActing.data.active === true
+      ? ok(`замещение: создано (${acting.fullName} замещает ${holder.fullName})`)
+      : fail(`замещение: создание вернуло ${createdActing.status} — ${JSON.stringify(createdActing.data)?.slice(0, 200)}`)
+
+    const selfActing = await api(page, '/acting', {
+      method: 'POST',
+      body: { actingEmployeeId: acting.id, forEmployeeId: acting.id, startsAt: iso(0) },
+    })
+    selfActing.status === 400
+      ? ok('замещение: сам себя замещать нельзя (400)')
+      : fail(`замещение: сам себе вернул ${selfActing.status}`)
+
+    const badPeriod = await api(page, '/acting', {
+      method: 'POST',
+      body: {
+        actingEmployeeId: acting.id, forEmployeeId: holder.id,
+        startsAt: iso(5), endsAt: iso(1),
+      },
+    })
+    badPeriod.status === 400
+      ? ok('замещение: окончание раньше начала отклонено (400)')
+      : fail(`замещение: неверный период вернул ${badPeriod.status}`)
+
+    const overlap = await api(page, '/acting', {
+      method: 'POST',
+      body: {
+        actingEmployeeId: acting.id, forEmployeeId: holder.id,
+        startsAt: iso(-1), endsAt: iso(2),
+      },
+    })
+    overlap.status === 409
+      ? ok('замещение: пересекающийся период той же пары отклонён (409)')
+      : fail(`замещение: пересечение вернуло ${overlap.status}`)
+
+    const actingList = await api(page, '/acting?perPage=500')
+    actingList.status === 200 && (actingList.data?.items || []).some((x) => x.id === actingId)
+      ? ok('замещение: запись видна в списке')
+      : fail(`замещение: в списке нет созданной записи — ${actingList.status}`)
+
+    const actingCard = await api(page, `/employees/${acting.id}`)
+    ;(actingCard.data?.actingFor || []).some((x) => x.employeeId === holder.id && x.active === true)
+      ? ok('карточка: у замещающего видно, кого он замещает')
+      : fail(`карточка: actingFor пуст — ${JSON.stringify(actingCard.data?.actingFor)?.slice(0, 200)}`)
+
+    const holderCard = await api(page, `/employees/${holder.id}`)
+    ;(holderCard.data?.actingBy || []).some((x) => x.employeeId === acting.id && x.active === true)
+      ? ok('карточка: у замещаемого видно, кто его замещает')
+      : fail(`карточка: actingBy пуст — ${JSON.stringify(holderCard.data?.actingBy)?.slice(0, 200)}`)
+
+    const removedActing = await api(page, `/acting/${actingId}`, { method: 'DELETE' })
+    removedActing.status === 204
+      ? ok('замещение: запись снята')
+      : fail(`замещение: снятие вернуло ${removedActing.status}`)
+  }
+
+  const removedLine = lineId
+    ? await api(page, `/reporting-lines/${lineId}`, { method: 'DELETE' })
+    : { status: 0 }
+  removedLine.status === 204
+    ? ok('подчинение: линия снята')
+    : fail(`подчинение: снятие вернуло ${removedLine.status}`)
+
+  // --- Аудит линий и замещений ---
+  const auditEmployee = await api(page, '/users/audit?entity=employee&perPage=100')
+  if (auditEmployee.status === 200 && Array.isArray(auditEmployee.data?.items)) {
+    const actions = new Set(auditEmployee.data.items.map((item) => item.action))
+    const wanted = ['employee.functional_manager_added', 'employee.functional_manager_removed',
+      'employee.acting_assigned', 'employee.acting_removed']
+    const missing = wanted.filter((a) => !actions.has(a))
+    missing.length === 0
+      ? ok('аудит: есть события линий подчинения и замещений')
+      : fail(`аудит: нет событий — ${missing.join(', ')}`)
+  } else {
+    fail(`аудит: неожиданный ответ ${auditEmployee.status}`)
+  }
+}
+
 if (errors.length) {
   errors.forEach((e) => fail(`консоль: ${e}`))
 } else {

@@ -8,6 +8,7 @@ import { useRouter } from 'vue-router'
 import AppIcon from '../common/AppIcon.vue'
 import ModalBase from '../common/ModalBase.vue'
 import EmployeeAvatar from './EmployeeAvatar.vue'
+import EmployeeSubordination from './EmployeeSubordination.vue'
 import { repo } from '../../repositories'
 import { useToastStore } from '../../stores/toastStore'
 import { useUiStore } from '../../stores/uiStore'
@@ -22,14 +23,22 @@ const router = useRouter()
 
 const employee = ref(null)
 
-watch(() => props.employeeId, async (id) => {
-  employee.value = null
+/**
+ * Загрузка карточки сотрудника. Отдельная функция — карточка перезагружается
+ * после изменения линий подчинения и замещений, без смены сотрудника.
+ */
+async function loadEmployee(id) {
   try {
     employee.value = await repo.employee(id)
   } catch (e) {
     toast.push(e.payload?.message || 'Не удалось загрузить карточку сотрудника', 'error')
     ui.closeEmployee()
   }
+}
+
+watch(() => props.employeeId, async (id) => {
+  employee.value = null
+  await loadEmployee(id)
 }, { immediate: true })
 
 const years = computed(() => {
@@ -179,6 +188,14 @@ function openPrintForm() {
         </div>
       </div>
     </div>
+
+    <!-- Функциональное подчинение и замещения: блоки появляются, только если
+         сервер прислал соответствующие поля карточки. -->
+    <EmployeeSubordination
+      v-if="employee"
+      :employee="employee"
+      @changed="loadEmployee(props.employeeId)"
+    />
 
     <div style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
       <button

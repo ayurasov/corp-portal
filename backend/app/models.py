@@ -348,6 +348,92 @@ class Employee(db.Model):
                                        cascade="all, delete-orphan")
     manager = db.relationship("Employee", remote_side=[id], foreign_keys=[manager_id],
                               backref=db.backref("subordinates", lazy="dynamic"))
+    # функциональные (матричные) линии подчинения (релиз 1.8.0, порция 2б):
+    # подчинённый может быть функционально подчинён другому руководителю
+    # без правки карточки. Линии исчезают вместе с сотрудником.
+    functional_lines = db.relationship(
+        "ReportingLine", foreign_keys="ReportingLine.employee_id",
+        back_populates="employee", cascade="all, delete-orphan")
+    functional_managers = db.relationship(
+        "ReportingLine", foreign_keys="ReportingLine.manager_id",
+        back_populates="manager", cascade="all, delete-orphan")
+    # замещения (кто замещает кого на время отпуска): «выход» — кого замещаю
+    # сам, «вход» — кто замещает меня
+    acting_out = db.relationship(
+        "ActingAssignment", foreign_keys="ActingAssignment.acting_employee_id",
+        back_populates="acting", cascade="all, delete-orphan")
+    acting_in = db.relationship(
+        "ActingAssignment", foreign_keys="ActingAssignment.for_employee_id",
+        back_populates="target", cascade="all, delete-orphan")
+
+
+class ReportingLine(db.Model):
+    """Функциональная (матричная) линия подчинения (релиз 1.8.0, порция 2б).
+
+    Линия не заменяет непосредственного руководителя, а добавляет вторую
+    линию подчинения: сотрудник функционально подчиняется руководителю
+    в конкретный период (``starts_at`` … ``ends_at``). Период открытый,
+    если границы не заданы.
+
+    Пара «сотрудник — руководитель» уникальна: вторая линия между теми же
+    людьми не заводится, чтобы в графе подчинения не было дублей.
+    """
+
+    __tablename__ = "reporting_lines"
+
+    id = db.Column(db.Integer, primary_key=True)
+    # подчинённый
+    employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="CASCADE"),
+                            nullable=False, index=True)
+    # функциональный руководитель
+    manager_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="CASCADE"),
+                           nullable=False, index=True)
+    kind = db.Column(db.String(16), nullable=False, default="functional",
+                     server_default="functional")
+    starts_at = db.Column(db.DateTime)
+    ends_at = db.Column(db.DateTime)
+    comment = db.Column(db.Text, nullable=False, default="", server_default="")
+    created_by = db.Column(db.String(80))
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    employee = db.relationship("Employee", foreign_keys=[employee_id],
+                               back_populates="functional_lines")
+    manager = db.relationship("Employee", foreign_keys=[manager_id],
+                              back_populates="functional_managers")
+
+    __table_args__ = (
+        db.UniqueConstraint("employee_id", "manager_id", name="uq_reporting_line"),
+    )
+
+
+class ActingAssignment(db.Model):
+    """Замещение руководителя на время отпуска (релиз 1.8.0, порция 2б).
+
+    ``acting_employee_id`` — кто замещает, ``for_employee_id`` — кого
+    замещают. Права замещающего действуют в период с ``starts_at`` по
+    ``ends_at`` (второе ограничение необязательно).
+
+    Ограничения уникальности здесь нет: одна и та же пара может замещать
+    друг друга в разные периоды (например, летом и зимой).
+    """
+
+    __tablename__ = "acting_assignments"
+
+    id = db.Column(db.Integer, primary_key=True)
+    acting_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="CASCADE"),
+                                   nullable=False, index=True)
+    for_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="CASCADE"),
+                                nullable=False, index=True)
+    starts_at = db.Column(db.DateTime, nullable=False)
+    ends_at = db.Column(db.DateTime)
+    comment = db.Column(db.Text, nullable=False, default="", server_default="")
+    created_by = db.Column(db.String(80))
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+
+    acting = db.relationship("Employee", foreign_keys=[acting_employee_id],
+                             back_populates="acting_out")
+    target = db.relationship("Employee", foreign_keys=[for_employee_id],
+                             back_populates="acting_in")
 
 
 class Announcement(db.Model):

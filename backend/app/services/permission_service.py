@@ -5,12 +5,18 @@ admin обладает всеми полномочиями; остальные �
 обычный пользователь, но дополнительно ограничен видимостью подчинённых:
 круг подчинённых задаёт users.visibility_scope ('direct' — только прямые,
 'branch' — вся ветка вниз).
+
+В круг подчинённых входят и функциональные (матричные) подчинённые, и
+подчинённые замещаемого на время отпуска (релиз 1.8.0, порция 2б).
 """
 
+import datetime as dt
+
 from flask import jsonify
+from sqlalchemy import or_
 
 from app.extensions import db
-from app.models import Employee, User
+from app.models import ActingAssignment, Employee, ReportingLine, User
 
 CAPABILITIES = (
     "org.manage",             # структура: отделы, должности
@@ -77,13 +83,67 @@ def user_has_capability(user, capability: str) -> bool:
     return capability in (user.capabilities or [])
 
 
+def _subordinate_graphs(now) -> tuple[dict[int, set[int]], dict[int, set[int]]]:
+    """Справочники подчинённых: прямые и активные функциональные.
+
+    Два запроса вместо обращения к базе по каждому сотруднику: сначала
+    собирается весь граф, а обход идёт уже по памяти.
+    """
+    direct: dict[int, set[int]] = {}
+    for employee_id, manager_id in db.session.query(Employee.id,
+                                                    Employee.manager_id).all():
+        if manager_id is not None:
+            direct.setdefault(manager_id, set()).add(employee_id)
+
+    functional: dict[int, set[int]] = {}
+    for employee_id, manager_id in db.session.query(
+            ReportingLine.employee_id, ReportingLine.manager_id).filter(
+            or_(ReportingLine.starts_at.is_(None), ReportingLine.starts_at <= now),
+            or_(ReportingLine.ends_at.is_(None), ReportingLine.ends_at > now),
+    ).all():
+        functional.setdefault(manager_id, set()).add(employee_id)
+    return direct, functional
+
+
+def _children(employee_id, direct, functional) -> set[int]:
+    """Подчинённые сотрудника по обоим видам рёбер: прямые и функциональные."""
+    return set(direct.get(employee_id, ())) | set(functional.get(employee_id, ()))
+
+
+def _expand(start_ids, direct, functional, branch: bool) -> set[int]:
+    """Подчинённые по линиям подчинения.
+
+    ``branch=False`` — только ближайший уровень; ``branch=True`` — замыкание
+    вниз по обоим видам рёбер. Сам сотрудник в результат не попадает.
+    """
+    found: set[int] = set()
+    visited = set(start_ids)
+    frontier = list(start_ids)
+    while frontier:
+        current = frontier.pop()
+        for child in _children(current, direct, functional):
+            if child in visited:
+                continue
+            visited.add(child)
+            found.add(child)
+            if branch:
+                frontier.append(child)
+    return found
+
+
 def subordinate_employee_ids(user, scope: str | None = None) -> set[int] | None:
     """Круг сотрудников, доступных пользователю.
 
     None — без ограничений (администратор либо учётная запись без привязки
     к сотруднику). Иначе — множество id подчинённых:
-      direct — только прямые подчинённые (Employee.manager_id == employee_id);
-      branch — вся ветка подчинённых (рекурсивно вниз).
+      direct — прямые подчинённые (Employee.manager_id == employee_id) и
+      активные функциональные подчинённые;
+      branch — вся ветка подчинённых (рекурсивно вниз по обоим видам рёбер).
+
+    Дополнительно (релиз 1.8.0, порция 2б):
+      * активные замещения: если сотрудник пользователя кого-то замещает,
+        в круг входит ветка подчинённых замещаемого (с той же областью
+        видимости).
 
     scope=None — берётся users.visibility_scope пользователя.
     """
@@ -98,19 +158,25 @@ def subordinate_employee_ids(user, scope: str | None = None) -> set[int] | None:
         return None
 
     effective_scope = scope or getattr(user, "visibility_scope", None) or "direct"
-    direct = {e.id for e in Employee.query.filter_by(manager_id=employee_id).all()}
-    if effective_scope != "branch":
-        return direct
+    branch = effective_scope == "branch"
+    now = dt.datetime.utcnow()
+    direct, functional = _subordinate_graphs(now)
 
-    branch = set(direct)
-    frontier = list(direct)
-    while frontier:
-        current = frontier.pop()
-        for e in Employee.query.filter_by(manager_id=current).all():
-            if e.id not in branch:
-                branch.add(e.id)
-                frontier.append(e.id)
-    return branch
+    circle = _expand([employee_id], direct, functional, branch)
+
+    # замещения: пока сотрудник замещает другого, он видит его ветку
+    acting_rows = db.session.query(ActingAssignment.acting_employee_id,
+                                   ActingAssignment.for_employee_id).filter(
+        ActingAssignment.starts_at <= now,
+        or_(ActingAssignment.ends_at.is_(None), ActingAssignment.ends_at > now),
+    ).all()
+    for acting_employee_id, for_employee_id in acting_rows:
+        if acting_employee_id != employee_id:
+            continue
+        circle |= _expand([for_employee_id], direct, functional, branch)
+
+    circle.discard(employee_id)
+    return circle
 
 
 def can_view_employee(user, employee_id) -> bool:

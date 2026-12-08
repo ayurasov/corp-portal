@@ -3,6 +3,7 @@
 Пакет собирает в одном месте всё, что относится к устройству структуры:
 
 * ``rules`` — чистые правила (непосредственный руководитель, циклы, глубина);
+* ``lines`` — правила функциональных линий подчинения и замещений;
 * ``departments`` — поиск отделов по названию (обратная совместимость);
 * ``state`` — версия структуры: растёт при каждом изменении;
 * ``snapshot`` — снимок структуры целиком (дерево, счётчики, отпечаток).
@@ -11,6 +12,6 @@
 вызывать и при сборке снимка, и из проверок в маршрутах, и из тестов.
 """
 
-from app.org import departments, rules, snapshot, state  # noqa: F401
+from app.org import departments, lines, rules, snapshot, state  # noqa: F401
 
-__all__ = ["departments", "rules", "snapshot", "state"]
+__all__ = ["departments", "lines", "rules", "snapshot", "state"]

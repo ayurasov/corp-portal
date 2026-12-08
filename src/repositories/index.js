@@ -6,9 +6,11 @@
 
 import { http, refreshCsrfToken } from './http/apiClient'
 import { buildApiUrl, resolveApiBaseUrl } from '../config/apiBaseUrl'
+import { isPeriodActive, isPeriodValid, periodsOverlap } from '../utils/periods'
 import {
-  mockAnnouncements, mockCounterparties, mockDepartmentPath, mockDirectories, mockDocuments, mockDuties, mockEmployees,
-  mockInfrastructure, mockMedia, mockPolicies, mockSoftware, mockStands, mockStructure, mockUser,
+  mockActing, mockAnnouncements, mockCounterparties, mockDepartmentPath, mockDirectories, mockDocuments,
+  mockDuties, mockEmployees, mockInfrastructure, mockMedia, mockPolicies, mockReportingLines,
+  mockSoftware, mockStands, mockStructure, mockUser,
 } from './mock/mockData'
 import {
   mockSyncConflicts, mockSyncReconcile, mockSyncRequestRun, mockSyncResolveConflict,
@@ -188,6 +190,75 @@ function splitMockList(value) {
   return String(value).split(',').map((part) => part.trim()).filter(Boolean)
 }
 
+/**
+ * Рабочая копия линий подчинения и замещений mock-режима: правки из карточки
+ * сотрудника живут до перезагрузки страницы, как и остальные mock-реестры.
+ */
+const mockOrgLinksState = {
+  reportingLines: mockReportingLines.map((line) => ({ ...line })),
+  acting: mockActing.map((record) => ({ ...record })),
+}
+
+/**
+ * Блоки карточки сотрудника в mock-режиме: функциональные руководители,
+ * счётчик активных функциональных подчинённых и замещения (обе стороны).
+ */
+function mockOrgLinksForEmployee(employeeId) {
+  const id = Number(employeeId)
+  const lines = mockOrgLinksState.reportingLines
+  const functionalManagers = lines
+    .filter((line) => line.employeeId === id)
+    .map((line) => {
+      const manager = mockEmployees.find((e) => e.id === line.managerId)
+      return {
+        id: line.managerId,
+        fullName: line.managerName,
+        position: manager?.position || '',
+        startsAt: line.startsAt || null,
+        endsAt: line.endsAt || null,
+        comment: line.comment || '',
+        active: isPeriodActive(line.startsAt, line.endsAt),
+        lineId: line.id,
+      }
+    })
+  const functionalReports = lines
+    .filter((line) => line.managerId === id && isPeriodActive(line.startsAt, line.endsAt)).length
+  const actingFor = mockOrgLinksState.acting
+    .filter((record) => record.actingEmployeeId === id)
+    .map((record) => {
+      const target = mockEmployees.find((e) => e.id === record.forEmployeeId)
+      return {
+        id: record.id,
+        employeeId: record.forEmployeeId,
+        fullName: record.forName,
+        position: target?.position || '',
+        startsAt: record.startsAt || null,
+        endsAt: record.endsAt || null,
+        comment: record.comment || '',
+        active: isPeriodActive(record.startsAt, record.endsAt),
+      }
+    })
+  const actingBy = mockOrgLinksState.acting
+    .filter((record) => record.forEmployeeId === id)
+    .map((record) => {
+      const acting = mockEmployees.find((e) => e.id === record.actingEmployeeId)
+      return {
+        id: record.id,
+        employeeId: record.actingEmployeeId,
+        fullName: record.actingName,
+        position: acting?.position || '',
+        startsAt: record.startsAt || null,
+        endsAt: record.endsAt || null,
+        comment: record.comment || '',
+        active: isPeriodActive(record.startsAt, record.endsAt),
+      }
+    })
+  return { functionalManagers, functionalReports, actingFor, actingBy }
+}
+
+/**
+ * Сборка mock-репозитория — видна вне mock-режима, чтобы её проверять тестами.
+ */
 const mockRepo = {
   async login() {
     await delay()
@@ -419,7 +490,133 @@ const mockRepo = {
       error.status = 404
       throw error
     }
-    return { ...item, isActive: true }
+    return { ...item, isActive: true, ...mockOrgLinksForEmployee(item.id) }
+  },
+  /**
+   * Линии функционального подчинения: {items}. Параметр employeeId —
+   * сотрудник, который в линии подчинённым (поле employeeId в ответе).
+   */
+  async reportingLines(params = {}) {
+    await delay()
+    let items = mockOrgLinksState.reportingLines
+    if (params.employeeId) {
+      const id = Number(params.employeeId)
+      items = items.filter((line) => line.employeeId === id)
+    }
+    return {
+      items: items.map((line) => ({
+        ...line,
+        active: isPeriodActive(line.startsAt, line.endsAt),
+      })),
+    }
+  },
+  /** Создать линию подчинения: {employeeId, managerId, startsAt?, endsAt?, comment?} → 201. */
+  async createReportingLine(payload = {}) {
+    await delay()
+    const employeeId = Number(payload.employeeId)
+    const managerId = Number(payload.managerId)
+    if (!employeeId || !managerId) throw mockError('invalid_request', 'Сотрудник не указан', 400)
+    const employee = mockEmployees.find((e) => e.id === employeeId)
+    const manager = mockEmployees.find((e) => e.id === managerId)
+    if (!employee || !manager) throw mockError('invalid_request', 'Сотрудник не найден', 400)
+    if (employeeId === managerId) {
+      throw mockError('invalid_request', 'Нельзя назначить сотрудника руководителем самого себя', 400)
+    }
+    const duplicate = mockOrgLinksState.reportingLines
+      .find((line) => line.employeeId === employeeId && line.managerId === managerId)
+    if (duplicate) throw mockError('invalid_request', 'Такая линия подчинения уже есть', 409)
+    const startsAt = payload.startsAt || null
+    const endsAt = payload.endsAt || null
+    if (!isPeriodValid(startsAt, endsAt)) {
+      throw mockError('invalid_request', 'Дата окончания раньше даты начала', 400)
+    }
+    const item = {
+      id: nextMockId(mockOrgLinksState.reportingLines),
+      employeeId,
+      employeeName: employee.fullName,
+      managerId,
+      managerName: manager.fullName,
+      kind: 'functional',
+      startsAt,
+      endsAt,
+      comment: String(payload.comment || ''),
+      createdAt: new Date().toISOString(),
+    }
+    mockOrgLinksState.reportingLines.push(item)
+    return { id: item.id, employeeId, managerId }
+  },
+  /** Снять линию подчинения → 204. */
+  async deleteReportingLine(id) {
+    await delay()
+    const index = mockOrgLinksState.reportingLines.findIndex((line) => line.id === Number(id))
+    if (index < 0) throw mockError('not_found', 'Линия подчинения не найдена', 404)
+    mockOrgLinksState.reportingLines.splice(index, 1)
+    return null
+  },
+  /**
+   * Замещения: {items}. Параметр employeeId — сотрудник, который в паре
+   * замещающим или замещаемым (в ответе это actingEmployeeId и forEmployeeId).
+   */
+  async acting(params = {}) {
+    await delay()
+    let items = mockOrgLinksState.acting
+    if (params.employeeId) {
+      const id = Number(params.employeeId)
+      items = items.filter((record) => record.actingEmployeeId === id || record.forEmployeeId === id)
+    }
+    return {
+      items: items.map((record) => ({
+        ...record,
+        active: isPeriodActive(record.startsAt, record.endsAt),
+      })),
+    }
+  },
+  /** Создать замещение: {actingEmployeeId, forEmployeeId, startsAt, endsAt?, comment?} → 201. */
+  async createActing(payload = {}) {
+    await delay()
+    const actingEmployeeId = Number(payload.actingEmployeeId)
+    const forEmployeeId = Number(payload.forEmployeeId)
+    if (!actingEmployeeId || !forEmployeeId) throw mockError('invalid_request', 'Сотрудник не указан', 400)
+    const actingEmployee = mockEmployees.find((e) => e.id === actingEmployeeId)
+    const forEmployee = mockEmployees.find((e) => e.id === forEmployeeId)
+    if (!actingEmployee || !forEmployee) throw mockError('invalid_request', 'Сотрудник не найден', 400)
+    if (actingEmployeeId === forEmployeeId) {
+      throw mockError('invalid_request', 'Сотрудник не может замещать самого себя', 400)
+    }
+    if (!payload.startsAt) throw mockError('invalid_request', 'Дата начала замещения обязательна', 400)
+    const startsAt = payload.startsAt
+    const endsAt = payload.endsAt || null
+    if (!isPeriodValid(startsAt, endsAt)) {
+      throw mockError('invalid_request', 'Дата окончания раньше даты начала', 400)
+    }
+    const overlapping = mockOrgLinksState.acting.find((record) =>
+      record.actingEmployeeId === actingEmployeeId
+      && record.forEmployeeId === forEmployeeId
+      && periodsOverlap(record.startsAt, record.endsAt, startsAt, endsAt))
+    if (overlapping) {
+      throw mockError('invalid_request', 'Период замещения пересекается с существующим', 409)
+    }
+    const item = {
+      id: nextMockId(mockOrgLinksState.acting),
+      actingEmployeeId,
+      actingName: actingEmployee.fullName,
+      forEmployeeId,
+      forName: forEmployee.fullName,
+      startsAt,
+      endsAt,
+      comment: String(payload.comment || ''),
+      createdAt: new Date().toISOString(),
+    }
+    mockOrgLinksState.acting.push(item)
+    return { id: item.id, actingEmployeeId, forEmployeeId }
+  },
+  /** Снять замещение → 204. */
+  async deleteActing(id) {
+    await delay()
+    const index = mockOrgLinksState.acting.findIndex((record) => record.id === Number(id))
+    if (index < 0) throw mockError('not_found', 'Замещение не найдено', 404)
+    mockOrgLinksState.acting.splice(index, 1)
+    return null
   },
   async policies(params = {}) {
     await delay()
@@ -930,6 +1127,19 @@ const httpRepo = {
   removeDepartmentLead: (deptId, employeeId) => http.delete(`/departments/${deptId}/leads/${employeeId}`),
   createPosition: (payload) => http.post('/positions', payload),
   deletePosition: (id) => http.delete(`/positions/${id}`),
+  // --- Функциональное подчинение и замещения ---
+  /** Линии подчинения: {items}; параметр employeeId — подчинённый. */
+  reportingLines: (params) => http.get('/reporting-lines', params),
+  /** Создать линию подчинения: {employeeId, managerId, startsAt?, endsAt?, comment?} → 201. */
+  createReportingLine: (payload) => http.post('/reporting-lines', payload),
+  /** Снять линию подчинения → 204. */
+  deleteReportingLine: (id) => http.delete(`/reporting-lines/${id}`),
+  /** Замещения: {items}; параметр employeeId — участник пары. */
+  acting: (params) => http.get('/acting', params),
+  /** Создать замещение: {actingEmployeeId, forEmployeeId, startsAt, endsAt?, comment?} → 201. */
+  createActing: (payload) => http.post('/acting', payload),
+  /** Снять замещение → 204. */
+  deleteActing: (id) => http.delete(`/acting/${id}`),
   correspondence: (params) => http.get('/correspondence', params),
   nextCorrespondenceNumber: (direction) => http.get('/correspondence/next-number', { direction }),
   uploadCorrespondenceAttachment: (id, fd) => http.postForm(`/correspondence/${id}/attachments`, fd),

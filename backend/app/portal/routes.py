@@ -11,12 +11,13 @@ from sqlalchemy.orm import aliased
 from app.auth.security import current_user_id, login_required
 from app.services import audit, notification_service
 from app.services.document_text_index import content_snippet
-from app.services.permission_service import require_capability
+from app.services.permission_service import has_capability, require_capability
 from app.extensions import db
-from app.models import (Announcement, AnnouncementRead, CorrespondenceRecord,
-                        Department, DepartmentLead, Duty, Employee, PolicyDocument,
-                        Position)
+from app.models import (ActingAssignment, Announcement, AnnouncementRead,
+                        CorrespondenceRecord, Department, DepartmentLead, Duty,
+                        Employee, PolicyDocument, Position, ReportingLine, User)
 from app.org import rules
+from app.org import lines as line_rules
 from app.org.departments import AMBIGUOUS, ids_by_names, resolve_by_name
 from app.org.snapshot import get_structure_snapshot
 from app.org.state import bump_structure_version
@@ -317,8 +318,6 @@ def delete_announcement(announcement_id):
 @portal_bp.route("/employees", methods=["GET"])
 @login_required
 def list_employees():
-    from app.services.permission_service import has_capability
-
     q = normalize_like(request.args.get("q"))
     department = (request.args.get("department") or "").strip()
     departments = [d.strip() for d in (request.args.get("departments") or "").split(",") if d.strip()]
@@ -596,7 +595,82 @@ def get_employee(employee_id):
     e = db.session.get(Employee, employee_id)
     if e is None:
         return jsonify(error="not_found", message="Сотрудник не найден"), 404
-    return jsonify(_employee_payload(e))
+    payload = _employee_payload(e)
+    # функциональные линии и замещения добавляются только в карточку:
+    # в списке сотрудников они были бы лишними запросами на каждого
+    payload.update(_employee_lines_payload(e))
+    return jsonify(payload)
+
+
+def _employee_lines_payload(e: Employee) -> dict:
+    """Функциональные линии и замещения сотрудника (релиз 1.8.0, порция 2б).
+
+    * ``functionalManagers`` — кому сотрудник функционально подчиняется;
+    * ``functionalReports`` — сколько активных функциональных подчинённых;
+    * ``actingFor`` — кого сотрудник замещает;
+    * ``actingBy`` — кто замещает сотрудника.
+    """
+    now = dt.datetime.utcnow()
+
+    functional_managers = []
+    for line in ReportingLine.query.filter_by(employee_id=e.id).order_by(ReportingLine.id).all():
+        manager = line.manager
+        functional_managers.append({
+            "id": manager.id if manager is not None else line.manager_id,
+            "fullName": manager.full_name if manager is not None else "",
+            "position": manager.position.name if manager is not None and manager.position else None,
+            "startsAt": line.starts_at.isoformat() if line.starts_at else None,
+            "endsAt": line.ends_at.isoformat() if line.ends_at else None,
+            "comment": line.comment or "",
+            "active": line_rules.is_period_active(line.starts_at, line.ends_at, now),
+            "lineId": line.id,
+        })
+
+    # активные функциональные подчинённые считаются по сотрудникам, а не по
+    # строкам: у сотрудника может быть несколько функциональных руководителей
+    active_reports = {row[0] for row in db.session.query(
+        ReportingLine.employee_id).filter(
+        ReportingLine.manager_id == e.id,
+        db.or_(ReportingLine.starts_at.is_(None), ReportingLine.starts_at <= now),
+        db.or_(ReportingLine.ends_at.is_(None), ReportingLine.ends_at > now),
+    ).all()}
+
+    acting_for = []
+    for assignment in ActingAssignment.query.filter_by(acting_employee_id=e.id) \
+            .order_by(ActingAssignment.id).all():
+        target = assignment.target
+        acting_for.append({
+            "id": assignment.id,
+            "employeeId": assignment.for_employee_id,
+            "fullName": target.full_name if target is not None else "",
+            "position": target.position.name if target is not None and target.position else None,
+            "startsAt": assignment.starts_at.isoformat() if assignment.starts_at else None,
+            "endsAt": assignment.ends_at.isoformat() if assignment.ends_at else None,
+            "comment": assignment.comment or "",
+            "active": line_rules.is_period_active(assignment.starts_at, assignment.ends_at, now),
+        })
+
+    acting_by = []
+    for assignment in ActingAssignment.query.filter_by(for_employee_id=e.id) \
+            .order_by(ActingAssignment.id).all():
+        acting = assignment.acting
+        acting_by.append({
+            "id": assignment.id,
+            "employeeId": assignment.acting_employee_id,
+            "fullName": acting.full_name if acting is not None else "",
+            "position": acting.position.name if acting is not None and acting.position else None,
+            "startsAt": assignment.starts_at.isoformat() if assignment.starts_at else None,
+            "endsAt": assignment.ends_at.isoformat() if assignment.ends_at else None,
+            "comment": assignment.comment or "",
+            "active": line_rules.is_period_active(assignment.starts_at, assignment.ends_at, now),
+        })
+
+    return {
+        "functionalManagers": functional_managers,
+        "functionalReports": len(active_reports),
+        "actingFor": acting_for,
+        "actingBy": acting_by,
+    }
 
 
 # --- Управление сотрудниками (org.manage): создание, изменение, скрытие, удаление ---
@@ -1508,4 +1582,308 @@ def delete_position(pos_id):
                        message=f"Должность занята {len(p.employees)} сотрудниками"), 400
     db.session.delete(p)
     db.session.commit()
+    return "", 204
+
+
+# --- Функциональные линии подчинения и замещения (релиз 1.8.0, порция 2б) ---
+
+def _naive_utc(value: dt.datetime) -> dt.datetime:
+    """Наивное время в UTC — так даты хранятся во всём портале."""
+    if value.tzinfo is not None:
+        value = value.astimezone(dt.timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _parse_datetime(value):
+    """Дата-время из тела запроса: ISO 8601 → наивное время в UTC.
+
+    Принимаются и дата («2026-03-01» — начало суток), и полная
+    дата-время («2026-03-01T09:00:00»). Возвращает пару
+    ``(значение, ошибка)``: значение ``None`` — даты нет, ошибка — текст.
+    """
+    if value is None:
+        return None, None
+    if isinstance(value, dt.datetime):
+        return _naive_utc(value), None
+    raw = str(value).strip()
+    if not raw:
+        return None, None
+    try:
+        parsed = dt.datetime.fromisoformat(raw)
+    except ValueError:
+        return None, "некорректная дата (ожидается ISO 8601)"
+    return _naive_utc(parsed), None
+
+
+def _int_argument(value):
+    """Идентификатор из тела запроса: целое число или ``None``."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _reporting_graph() -> tuple[dict[int, int | None], dict[int, list[int]]]:
+    """Граф подчинения для проверки цикла: прямой и функциональный.
+
+    Функциональные линии берутся все, независимо от периода: линия,
+    которая сейчас не действует, тоже должна не давать замкнуть граф
+    (иначе одна и та же пара проскочила бы дважды — в прошлом и в будущем).
+    """
+    direct = {row[0]: row[1]
+              for row in db.session.query(Employee.id, Employee.manager_id).all()}
+    functional: dict[int, list[int]] = {}
+    for row in db.session.query(ReportingLine.employee_id,
+                                ReportingLine.manager_id).all():
+        functional.setdefault(row[0], []).append(row[1])
+    return direct, functional
+
+
+def _line_payload(line: ReportingLine, now: dt.datetime) -> dict:
+    """Линия функционального подчинения в виде ответа API."""
+    employee = line.employee
+    manager = line.manager
+    return {
+        "id": line.id,
+        "employeeId": line.employee_id,
+        "employeeName": employee.full_name if employee is not None else "",
+        "managerId": line.manager_id,
+        "managerName": manager.full_name if manager is not None else "",
+        "kind": line.kind or "functional",
+        "startsAt": line.starts_at.isoformat() if line.starts_at else None,
+        "endsAt": line.ends_at.isoformat() if line.ends_at else None,
+        "comment": line.comment or "",
+        "active": line_rules.is_period_active(line.starts_at, line.ends_at, now),
+        "createdAt": line.created_at.isoformat() if line.created_at else None,
+    }
+
+
+def _acting_payload(assignment: ActingAssignment, now: dt.datetime) -> dict:
+    """Замещение в виде ответа API."""
+    acting = assignment.acting
+    target = assignment.target
+    return {
+        "id": assignment.id,
+        "actingEmployeeId": assignment.acting_employee_id,
+        "actingName": acting.full_name if acting is not None else "",
+        "forEmployeeId": assignment.for_employee_id,
+        "forName": target.full_name if target is not None else "",
+        "startsAt": assignment.starts_at.isoformat() if assignment.starts_at else None,
+        "endsAt": assignment.ends_at.isoformat() if assignment.ends_at else None,
+        "comment": assignment.comment or "",
+        "active": line_rules.is_period_active(assignment.starts_at, assignment.ends_at, now),
+        "createdAt": assignment.created_at.isoformat() if assignment.created_at else None,
+    }
+
+
+def _current_employee_id():
+    """Идентификатор сотрудника текущего пользователя (``None`` — нет привязки)."""
+    user = db.session.get(User, current_user_id()) if current_user_id() else None
+    return getattr(user, "employee_id", None) if user is not None else None
+
+
+@portal_bp.route("/reporting-lines", methods=["GET"])
+@login_required
+def list_reporting_lines():
+    """Линии функционального подчинения.
+
+    Управляющий структурой видит все линии и может сузить выборку
+    параметром ``employeeId`` (сотрудник и как подчинённый, и как
+    руководитель). Остальные видят только линии, где их сотрудник —
+    подчинённый или функциональный руководитель.
+    """
+    now = dt.datetime.utcnow()
+    query = ReportingLine.query
+    if has_capability(current_user_id(), "org.manage"):
+        wanted = _int_argument(request.args.get("employeeId"))
+        if wanted is not None:
+            query = query.filter(or_(ReportingLine.employee_id == wanted,
+                                     ReportingLine.manager_id == wanted))
+    else:
+        own = _current_employee_id()
+        if not own:
+            return jsonify(items=[])
+        query = query.filter(or_(ReportingLine.employee_id == own,
+                                 ReportingLine.manager_id == own))
+    items = [_line_payload(line, now)
+             for line in query.order_by(ReportingLine.id).all()]
+    return jsonify(items=items)
+
+
+@portal_bp.route("/reporting-lines", methods=["POST"])
+@require_capability("org.manage")
+def create_reporting_line():
+    """Завести функциональную линию подчинения."""
+    data = request.get_json(silent=True) or {}
+    employee_id = _int_argument(data.get("employeeId"))
+    manager_id = _int_argument(data.get("managerId"))
+    if employee_id is None or manager_id is None:
+        return jsonify(error="invalid_request",
+                       message="Сотрудник и руководитель обязательны"), 400
+    employee = db.session.get(Employee, employee_id)
+    manager = db.session.get(Employee, manager_id)
+    if employee is None or manager is None:
+        return jsonify(error="invalid_request", message="Сотрудник не найден"), 400
+    if employee_id == manager_id:
+        return jsonify(error="invalid_request",
+                       message="Сотрудник не может подчиняться сам себе"), 400
+    if ReportingLine.query.filter_by(employee_id=employee_id,
+                                     manager_id=manager_id).first() is not None:
+        return jsonify(error="invalid_request",
+                       message="Такая линия подчинения уже есть"), 409
+    if employee.manager_id == manager_id:
+        return jsonify(error="invalid_request",
+                       message="Это и так непосредственный руководитель сотрудника"), 400
+
+    starts_at, error = _parse_datetime(data.get("startsAt"))
+    if error:
+        return jsonify(error="invalid_request", message=f"Начало линии: {error}"), 400
+    ends_at, error = _parse_datetime(data.get("endsAt"))
+    if error:
+        return jsonify(error="invalid_request", message=f"Окончание линии: {error}"), 400
+    if ends_at is not None and starts_at is not None and ends_at <= starts_at:
+        return jsonify(error="invalid_request",
+                       message="Окончание линии должно быть позже начала"), 400
+
+    direct, functional = _reporting_graph()
+    if line_rules.has_line_cycle(employee_id, manager_id, direct, functional):
+        return jsonify(error="invalid_request",
+                       message="Линия замкнёт подчинение: руководитель уже "
+                               "подчиняется сотруднику"), 409
+
+    comment = (data.get("comment") or "")[:line_rules.COMMENT_MAX]
+    line = ReportingLine(employee_id=employee_id, manager_id=manager_id,
+                         kind="functional", starts_at=starts_at, ends_at=ends_at,
+                         comment=comment, created_by=audit.actor_login())
+    db.session.add(line)
+    db.session.commit()
+    audit.log("employee.functional_manager_added", "employee", employee_id,
+              details={"managerId": manager_id, "managerName": manager.full_name,
+                       "startsAt": starts_at.isoformat() if starts_at else None,
+                       "endsAt": ends_at.isoformat() if ends_at else None,
+                       "comment": comment})
+    return jsonify(_line_payload(line, dt.datetime.utcnow())), 201
+
+
+@portal_bp.route("/reporting-lines/<int:line_id>", methods=["DELETE"])
+@require_capability("org.manage")
+def delete_reporting_line(line_id):
+    """Снять функциональную линию подчинения."""
+    line = db.session.get(ReportingLine, line_id)
+    if line is None:
+        return jsonify(error="not_found", message="Линия подчинения не найдена"), 404
+    manager = line.manager
+    details = {"managerId": line.manager_id,
+               "managerName": manager.full_name if manager is not None else "",
+               "startsAt": line.starts_at.isoformat() if line.starts_at else None,
+               "endsAt": line.ends_at.isoformat() if line.ends_at else None,
+               "comment": line.comment or ""}
+    employee_id = line.employee_id
+    db.session.delete(line)
+    db.session.commit()
+    audit.log("employee.functional_manager_removed", "employee", employee_id,
+              details=details)
+    return "", 204
+
+
+@portal_bp.route("/acting", methods=["GET"])
+@login_required
+def list_acting():
+    """Замещения на время отпуска.
+
+    Правило видимости то же, что у линий подчинения: управляющий структурой
+    видит все замещения (и может сузить выборку параметром ``employeeId``),
+    остальные — только те, где их сотрудник замещает кого-то или его
+    замещают.
+    """
+    now = dt.datetime.utcnow()
+    query = ActingAssignment.query
+    if has_capability(current_user_id(), "org.manage"):
+        wanted = _int_argument(request.args.get("employeeId"))
+        if wanted is not None:
+            query = query.filter(or_(ActingAssignment.acting_employee_id == wanted,
+                                     ActingAssignment.for_employee_id == wanted))
+    else:
+        own = _current_employee_id()
+        if not own:
+            return jsonify(items=[])
+        query = query.filter(or_(ActingAssignment.acting_employee_id == own,
+                                 ActingAssignment.for_employee_id == own))
+    items = [_acting_payload(item, now)
+             for item in query.order_by(ActingAssignment.id).all()]
+    return jsonify(items=items)
+
+
+@portal_bp.route("/acting", methods=["POST"])
+@require_capability("org.manage")
+def create_acting():
+    """Назначить замещение на время отпуска."""
+    data = request.get_json(silent=True) or {}
+    acting_id = _int_argument(data.get("actingEmployeeId"))
+    for_id = _int_argument(data.get("forEmployeeId"))
+    if acting_id is None or for_id is None:
+        return jsonify(error="invalid_request",
+                       message="Замещающий и замещаемый обязательны"), 400
+    acting_employee = db.session.get(Employee, acting_id)
+    for_employee = db.session.get(Employee, for_id)
+    if acting_employee is None or for_employee is None:
+        return jsonify(error="invalid_request", message="Сотрудник не найден"), 400
+    if acting_id == for_id:
+        return jsonify(error="invalid_request",
+                       message="Сотрудник не может замещать сам себя"), 400
+
+    starts_at, error = _parse_datetime(data.get("startsAt"))
+    if error:
+        return jsonify(error="invalid_request", message=f"Начало замещения: {error}"), 400
+    if starts_at is None:
+        return jsonify(error="invalid_request", message="Начало замещения обязательно"), 400
+    ends_at, error = _parse_datetime(data.get("endsAt"))
+    if error:
+        return jsonify(error="invalid_request", message=f"Окончание замещения: {error}"), 400
+    if ends_at is not None and ends_at <= starts_at:
+        return jsonify(error="invalid_request",
+                       message="Окончание замещения должно быть позже начала"), 400
+
+    # та же пара не может замещать друг друга дважды в пересекающиеся периоды
+    for existing in ActingAssignment.query.filter_by(acting_employee_id=acting_id,
+                                                     for_employee_id=for_id).all():
+        if line_rules.periods_overlap(starts_at, ends_at,
+                                      existing.starts_at, existing.ends_at):
+            return jsonify(error="invalid_request",
+                           message="Замещение этой пары уже есть на пересекающийся период"), 409
+
+    comment = (data.get("comment") or "")[:line_rules.COMMENT_MAX]
+    assignment = ActingAssignment(acting_employee_id=acting_id, for_employee_id=for_id,
+                                   starts_at=starts_at, ends_at=ends_at, comment=comment,
+                                   created_by=audit.actor_login())
+    db.session.add(assignment)
+    db.session.commit()
+    audit.log("employee.acting_assigned", "employee", for_id,
+              details={"actingEmployeeId": acting_id,
+                       "actingName": acting_employee.full_name,
+                       "startsAt": starts_at.isoformat(),
+                       "endsAt": ends_at.isoformat() if ends_at else None,
+                       "comment": comment})
+    return jsonify(_acting_payload(assignment, dt.datetime.utcnow())), 201
+
+
+@portal_bp.route("/acting/<int:assignment_id>", methods=["DELETE"])
+@require_capability("org.manage")
+def delete_acting(assignment_id):
+    """Снять замещение."""
+    assignment = db.session.get(ActingAssignment, assignment_id)
+    if assignment is None:
+        return jsonify(error="not_found", message="Замещение не найдено"), 404
+    acting = assignment.acting
+    details = {"actingEmployeeId": assignment.acting_employee_id,
+               "actingName": acting.full_name if acting is not None else "",
+               "startsAt": assignment.starts_at.isoformat() if assignment.starts_at else None,
+               "endsAt": assignment.ends_at.isoformat() if assignment.ends_at else None,
+               "comment": assignment.comment or ""}
+    for_id = assignment.for_employee_id
+    db.session.delete(assignment)
+    db.session.commit()
+    audit.log("employee.acting_removed", "employee", for_id, details=details)
     return "", 204
