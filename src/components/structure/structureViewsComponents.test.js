@@ -145,6 +145,14 @@ describe('карточка сотрудника', () => {
     expect(html).toContain('Соловьёва Мария Петровна')
     expect(html).not.toContain('Подчинённые:')
     expect(html).not.toContain('прямых')
+    // лист уже по ширине — на схеме их сотни
+    expect(html).toContain('person-node--leaf')
+  })
+
+  it('узел с подчинёнными не помечается листом', async () => {
+    const chief = peopleForest(PEOPLE)[0]
+    const html = await render(StructurePersonCard, { node: chief })
+    expect(html).not.toContain('person-node--leaf')
   })
 })
 
@@ -170,5 +178,67 @@ describe('ветка схемы', () => {
     })
     expect(html).toContain('id="org-node-1"')
     expect(html).not.toContain('id="org-node-2"')
+  })
+
+  it('листья собирает в столбик, а ветви оставляет в ряд', async () => {
+    // Узел с двумя листьями и одной ветвью: раньше вся группа вставала в ряд
+    // и схема разрасталась в ширину, теперь листья идут столбиком.
+    const forest = peopleForest([
+      { id: 1, fullName: 'Руководитель', managerResolvedId: null },
+      { id: 2, fullName: 'Начальник', managerResolvedId: 1 },
+      { id: 3, fullName: 'Инженер', managerResolvedId: 1 },
+      { id: 4, fullName: 'Техник', managerResolvedId: 1 },
+      { id: 5, fullName: 'Сотрудник', managerResolvedId: 2 },
+    ])
+    const html = await render(OrgChartBranch, {
+      node: forest[0],
+      expanded: new Set([1, 2]),
+      path: new Set(),
+      stackLeaves: true,
+    })
+    expect(html).toContain('oc-level--mixed')
+    expect(html).toContain('oc-node--group')
+    expect(html).toContain('oc-level--stack')
+    // и ветвь, и листья на месте
+    expect(html).toContain('id="org-node-2"')
+    expect(html).toContain('id="org-node-3"')
+    expect(html).toContain('id="org-node-4"')
+    expect(html).toContain('id="org-node-5"')
+  })
+
+  it('группа только из листьев рисуется столбиком без обёрток', async () => {
+    const forest = peopleForest([
+      { id: 1, fullName: 'Руководитель', managerResolvedId: null },
+      { id: 2, fullName: 'Инженер', managerResolvedId: 1 },
+      { id: 3, fullName: 'Техник', managerResolvedId: 1 },
+    ])
+    const html = await render(OrgChartBranch, {
+      node: forest[0],
+      expanded: new Set([1]),
+      path: new Set(),
+      stackLeaves: true,
+    })
+    expect(html).toContain('oc-level--stack')
+    expect(html).not.toContain('oc-level--mixed')
+    expect(html).not.toContain('oc-node--group')
+  })
+
+  it('без компактной раскладки дети стоят в ряд', async () => {
+    const forest = peopleForest([
+      { id: 1, fullName: 'Руководитель', managerResolvedId: null },
+      { id: 2, fullName: 'Начальник', managerResolvedId: 1 },
+      { id: 3, fullName: 'Инженер', managerResolvedId: 1 },
+      { id: 4, fullName: 'Сотрудник', managerResolvedId: 2 },
+    ])
+    const html = await render(OrgChartBranch, {
+      node: forest[0],
+      expanded: new Set([1, 2]),
+      path: new Set(),
+      stackLeaves: false,
+    })
+    expect(html).not.toContain('oc-level--mixed')
+    expect(html).not.toContain('oc-level--stack')
+    expect(html).toContain('id="org-node-2"')
+    expect(html).toContain('id="org-node-3"')
   })
 })

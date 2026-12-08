@@ -576,6 +576,7 @@ function openPersonCard(id) {
       :path="teamPath"
       :orientation="orientation"
       :focus-id="focusId"
+      compact
     >
       <template #default="{ node, expanded, onPath }">
         <StructurePersonCard

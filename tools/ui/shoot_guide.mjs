@@ -171,6 +171,28 @@ if (!skip('structure-transfer')) {
   }
 }
 
+// Администрирование: вкладка «Перенос сотрудников» (v1.8.0, порция 5б).
+// Пример из файла только проверяется — ничего не применяется.
+if (!skip('employees-transfer')) {
+  await page.goto(`${BASE}/admin?tab=structure`, { waitUntil: 'networkidle' })
+  await page.waitForTimeout(1500)
+  const employeesTab = page.locator('.view-toggle button:has-text("Перенос сотрудников")').first()
+  if (await employeesTab.count()) {
+    await employeesTab.click()
+    const panel = page.locator('.employees-transfer')
+    await panel.locator('textarea').first().waitFor({ timeout: 10000 })
+    await panel.locator('button:has-text("Вставить пример")').first().click()
+    await panel.locator('[data-testid="employees-transfer-check"]').click()
+    await panel.locator('[data-testid="employees-transfer-plan"]').waitFor({ timeout: 15000 }).catch(() => null)
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: `${OUT}/employees-transfer.png` })
+    save('employees-transfer')
+    console.log('✓ employees-transfer')
+  } else {
+    console.log('✗ employees-transfer: вкладка «Перенос сотрудников» не найдена')
+  }
+}
+
 // Администрирование: состояние системы
 await shot('/admin?tab=health', 'health', { wait: 1500 })
 

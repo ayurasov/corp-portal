@@ -12,6 +12,7 @@ import ConfirmModal from '../common/ConfirmModal.vue'
 import EmptyState from '../common/EmptyState.vue'
 import ModalBase from '../common/ModalBase.vue'
 import StructureImportPanel from './StructureImportPanel.vue'
+import EmployeesTransferPanel from './EmployeesTransferPanel.vue'
 import StructureTransferPanel from './StructureTransferPanel.vue'
 import { repo } from '../../repositories'
 import { usePortalStore } from '../../stores/portalStore'
@@ -267,6 +268,9 @@ async function onImported() {
       <button :class="{ active: tab === 'transfer' }" type="button" @click="tab = 'transfer'">
         <AppIcon name="download" :size="14" /> Перенос
       </button>
+      <button :class="{ active: tab === 'employees' }" type="button" @click="tab = 'employees'">
+        <AppIcon name="users" :size="14" /> Перенос сотрудников
+      </button>
     </div>
     <button v-if="tab === 'departments'" class="btn btn-primary" style="margin-left: auto" type="button" @click="openDept()">
       <AppIcon name="plus" :size="14" /> Новый отдел
@@ -314,6 +318,8 @@ async function onImported() {
   <StructureImportPanel v-else-if="tab === 'import'" @applied="onImported" />
 
   <StructureTransferPanel v-else-if="tab === 'transfer'" @applied="onImported" />
+
+  <EmployeesTransferPanel v-else-if="tab === 'employees'" @applied="onImported" />
 
   <ModalBase v-if="deptModal" :title="deptForm.id ? 'Редактирование отдела' : 'Новый отдел'" @close="deptModal = false">
     <form @submit.prevent="saveDept">

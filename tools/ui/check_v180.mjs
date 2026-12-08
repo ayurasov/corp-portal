@@ -5,16 +5,20 @@
 // подчинение и замещения), порция 2в (уникальность названия подразделения
 // среди соседей), порция 3 (импорт структуры из CSV: план → применение) и
 // порция 4 (четыре представления структуры, поиск с раскрытием пути, выгрузка
-// подразделений в CSV, сохранение выбранного вида за пользователем) и порция 5а
+// подразделений в CSV, сохранение выбранного вида за пользователем), порция 5а
 // (перенос структуры между окружениями файлом podelu.org-structure: выгрузка,
-// план, применение, повторная загрузка, вкладка «Перенос»).
+// план, применение, повторная загрузка, вкладка «Перенос») и порция 5б
+// (перенос сотрудников файлом podelu.employees: выгрузка в трёх форматах, план,
+// решения по расхождениям, применение, повторная загрузка, вкладка «Перенос
+// сотрудников»).
 // Запуск: tools/ui/run_limited.sh node tools/ui/check_v180.mjs
 //
 // Скрипт обращается к стенду по HTTP и убирает за собой: тестовый отдел
 // удаляется, назначение руководителя снимается, настройка глубины возвращается,
 // линии подчинения и замещения удаляются, проверочные подразделения и
 // импортированные сотрудники убираются, настройки представления возвращаются
-// к значениям по умолчанию, подразделения и связи переноса удаляются.
+// к значениям по умолчанию, подразделения и связи переноса удаляются, сотрудник,
+// подразделения и должности переноса сотрудников убираются.
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
 const BASE = process.env.CP_BASE || 'http://192.168.2.129:4090'
@@ -1282,6 +1286,229 @@ if (await transferTab.count()) {
     : fail(`интерфейс: вкладка «Перенос» — строк ${rows5}, ссылка ${exportHref5}, «Применить» заблокирована: ${applyDisabled5}`)
 } else {
   fail('интерфейс: вкладка «Перенос» не найдена')
+}
+
+// --- Порция 5б: перенос сотрудников между окружениями ---
+// Файл podelu.employees: выгрузка в трёх форматах, план, применение, решения
+// по расхождениям, повторная загрузка и уборка созданного.
+const mark5b = Date.now().toString(36)
+const empEmail = `transfer-5b-${mark5b}@example.local`
+const empName = `Сотрудник переноса ${mark5b}`
+const empRoot = `Перенос сотрудников ${mark5b}`
+const empChild = `Отдел ${mark5b}`
+const empPosition = `Должность ${mark5b}`
+const empPositionNext = `Должность 2 ${mark5b}`
+
+const empCountBefore = ((await api(page, '/employees?perPage=1000')).data?.items || []).length
+const dirs5bBefore = (await api(page, '/directories')).data || {}
+const empDeptBefore = (dirs5bBefore.departments || []).length
+const empPosBefore = (dirs5bBefore.positions || []).length
+const empStructureBefore = await api(page, '/structure')
+
+const empRecord = (overrides = {}) => ({
+  email: empEmail,
+  externalId: `5b-${mark5b}`,
+  fullName: empName,
+  phone: '+7 900 000-00-01',
+  isActive: true,
+  position: empPosition,
+  department: `${empRoot} / ${empChild}`,
+  manager: '',
+  ...overrides,
+})
+const empDoc = (records) => JSON.stringify({
+  format: 'podelu.employees', version: 1, employees: records,
+})
+
+// выгрузка: вложение, не кэшируется, без логинов и паролей
+const empExport = await page.evaluate(async () => {
+  const read = async (format) => {
+    const res = await fetch(`/api/employees/transfer/export?format=${format}`, { credentials: 'include' })
+    const text = await res.text()
+    return {
+      status: res.status,
+      type: res.headers.get('Content-Type') || '',
+      disposition: res.headers.get('Content-Disposition') || '',
+      cacheControl: res.headers.get('Cache-Control') || '',
+      head: text.slice(0, 400),
+      size: text.length,
+    }
+  }
+  const json = await read('json')
+  const csv = await read('csv')
+  const zip = await read('zip')
+  const full = await (await fetch('/api/employees/transfer/export?format=json', { credentials: 'include' })).json()
+  return { json, csv, zip, full }
+})
+empExport.json.status === 200 && empExport.json.disposition.includes('podelu-employees-')
+  && empExport.json.cacheControl.includes('no-store')
+  && empExport.full?.format === 'podelu.employees' && empExport.full?.version === 1
+  && (empExport.full?.employees || []).length === empCountBefore
+  && empExport.full.employees.every((e) => !('login' in e) && !('password' in e))
+  ? ok(`перенос сотрудников: выгрузка JSON — ${empExport.full.employees.length} карточек, без логинов и паролей`)
+  : fail(`перенос сотрудников: выгрузка JSON — ${JSON.stringify(empExport.json).slice(0, 220)}`)
+
+empExport.csv.status === 200 && empExport.csv.type.includes('text/csv')
+  && empExport.csv.disposition.includes('.csv')
+  && empExport.csv.head.replace(/^\ufeff/, '').startsWith('Email;Табельный номер;ФИО')
+  ? ok('перенос сотрудников: выгрузка CSV с русскими заголовками и разделителем «;»')
+  : fail(`перенос сотрудников: выгрузка CSV — ${JSON.stringify(empExport.csv).slice(0, 220)}`)
+
+empExport.zip.status === 200 && empExport.zip.type.includes('application/zip')
+  && empExport.zip.disposition.includes('.zip') && empExport.zip.size > 0
+  ? ok(`перенос сотрудников: выгрузка ZIP с фотографиями (${empExport.zip.size} байт)`)
+  : fail(`перенос сотрудников: выгрузка ZIP — ${JSON.stringify(empExport.zip).slice(0, 220)}`)
+
+const empBad = await api(page, '/employees/transfer/import', {
+  method: 'POST', body: { content: '{"format": "other", "version": 1, "employees": []}' },
+})
+empBad.status === 400 && empBad.data?.error === 'invalid_request'
+  ? ok('перенос сотрудников: файл чужого формата отклонён (400)')
+  : fail(`перенос сотрудников: чужой формат вернул ${empBad.status}`)
+
+// план ничего не пишет в базу
+const empPlan = await api(page, '/employees/transfer/import', {
+  method: 'POST', body: { content: empDoc([empRecord()]) },
+})
+const empAfterPlan = (await api(page, '/directories')).data || {}
+empPlan.status === 200 && empPlan.data?.applied === false && empPlan.data?.canApply === true
+  && empPlan.data?.summary?.create === 1 && empPlan.data?.summary?.newDepartments === 2
+  && empPlan.data?.summary?.newPositions === 1
+  && (empAfterPlan.departments || []).length === empDeptBefore
+  && (empAfterPlan.positions || []).length === empPosBefore
+  ? ok(`перенос сотрудников: план посчитан без записи (сотрудник +1, подразделений +${empPlan.data?.summary?.newDepartments}, должностей +${empPlan.data?.summary?.newPositions})`)
+  : fail(`перенос сотрудников: план — ${empPlan.status} ${JSON.stringify(empPlan.data?.summary)}`)
+
+// сотрудник — свой руководитель: ошибка плана, 409 и база не меняется
+const empCycle = await api(page, '/employees/transfer/import', {
+  method: 'POST', body: { content: empDoc([empRecord({ manager: empEmail })]), apply: true },
+})
+const empAfterCycle = (await api(page, '/directories')).data || {}
+empCycle.status === 409 && empCycle.data?.error === 'import_has_errors'
+  && (empAfterCycle.departments || []).length === empDeptBefore
+  ? ok('перенос сотрудников: цикл подчинения блокирует применение (409), база не изменилась')
+  : fail(`перенос сотрудников: цикл вернул ${empCycle.status}`)
+
+// применение
+const empApply = await api(page, '/employees/transfer/import', {
+  method: 'POST', body: { content: empDoc([empRecord()]), apply: true },
+})
+const empCreated = (await api(page, `/employees?q=${encodeURIComponent(empEmail)}&perPage=10`)).data?.items || []
+const empPerson = empCreated[0] || null
+empApply.status === 200 && empApply.data?.applied === true && empPerson
+  ? ok('перенос сотрудников: план применён одной транзакцией')
+  : fail(`перенос сотрудников: применение вернуло ${empApply.status} — ${JSON.stringify(empApply.data?.summary)}`)
+
+const empStructureAfter = await api(page, '/structure')
+const empNodes = flatten(empStructureAfter.data?.items).map((x) => x.node)
+const empRootNode = empNodes.find((n) => n.name === empRoot)
+const empChildNode = empNodes.find((n) => n.name === empChild)
+const empNested = empRootNode && empChildNode
+  && (empRootNode.children || []).some((c) => c.id === empChildNode.id)
+empNested && empChildNode?.directCount === 1
+  ? ok('перенос сотрудников: подразделения созданы по пути, сотрудник распределён')
+  : fail(`перенос сотрудников: в снимке нет вложенности — ${JSON.stringify({ root: empRootNode?.id, child: empChildNode?.id })}`)
+
+empStructureAfter.data?.version > empStructureBefore.data?.version
+  ? ok(`перенос сотрудников: версия структуры выросла ${empStructureBefore.data?.version} → ${empStructureAfter.data?.version}`)
+  : fail(`перенос сотрудников: версия структуры не изменилась (${empStructureBefore.data?.version})`)
+
+const empAudit = await api(page, '/users/audit?entity=employee&perPage=20')
+;(empAudit.data?.items || []).some((item) => item.action === 'employees.transferred')
+  ? ok('перенос сотрудников: в аудите есть событие employees.transferred')
+  : fail('перенос сотрудников: в аудите нет события employees.transferred')
+
+// расхождение по должности: по умолчанию остаётся за системой
+const empConflictPlan = await api(page, '/employees/transfer/import', {
+  method: 'POST', body: { content: empDoc([empRecord({ position: empPositionNext })]) },
+})
+const empConflictField = (empConflictPlan.data?.employees?.[0]?.fields || [])
+  .find((f) => f.field === 'position') || null
+empConflictPlan.status === 200 && empConflictField?.conflict === true
+  && empConflictField?.choice === 'current'
+  && (empConflictField?.choices || []).includes('incoming')
+  ? ok('перенос сотрудников: расхождение по должности по умолчанию остаётся за системой')
+  : fail(`перенос сотрудников: расхождение — ${JSON.stringify(empConflictField)?.slice(0, 220)}`)
+
+const empKeep = await api(page, '/employees/transfer/import', {
+  method: 'POST', body: { content: empDoc([empRecord({ position: empPositionNext })]), apply: true },
+})
+const empAfterKeep = (await api(page, `/employees?q=${encodeURIComponent(empEmail)}&perPage=10`)).data?.items || []
+empKeep.status === 200 && empAfterKeep[0]?.position === empPosition
+  ? ok('перенос сотрудников: без решения значение из файла не применяется')
+  : fail(`перенос сотрудников: после применения без решения должность — ${empAfterKeep[0]?.position}`)
+
+// решение «из файла»
+const empDecision = { [empEmail]: { fields: { position: { choice: 'incoming' } } } }
+const empTake = await api(page, '/employees/transfer/import', {
+  method: 'POST',
+  body: { content: empDoc([empRecord({ position: empPositionNext })]), decisions: empDecision, apply: true },
+})
+const empAfterTake = (await api(page, `/employees?q=${encodeURIComponent(empEmail)}&perPage=10`)).data?.items || []
+empTake.status === 200 && empAfterTake[0]?.position === empPositionNext
+  ? ok('перенос сотрудников: решение «из файла» записало должность')
+  : fail(`перенос сотрудников: после решения «из файла» должность — ${empAfterTake[0]?.position}`)
+
+// повторная загрузка того же файла ничего не дублирует
+const empRepeat = await api(page, '/employees/transfer/import', {
+  method: 'POST', body: { content: empDoc([empRecord({ position: empPositionNext })]), apply: true },
+})
+const empAfterRepeat = (await api(page, '/employees?perPage=1000')).data?.items || []
+const empDirsRepeat = (await api(page, '/directories')).data || {}
+empRepeat.status === 200 && empRepeat.data?.summary?.create === 0
+  && empRepeat.data?.summary?.update === 0 && empRepeat.data?.summary?.unchanged === 1
+  && empAfterRepeat.length === empCountBefore + 1
+  && (empDirsRepeat.departments || []).length === empDeptBefore + 2
+  ? ok('перенос сотрудников: повторная загрузка того же файла ничего не дублирует')
+  : fail(`перенос сотрудников: повторная загрузка — ${JSON.stringify(empRepeat.data?.summary)}`)
+
+// --- уборка: сотрудник, затем подразделения (сначала вложенные) и должности ---
+let empCleanupFailed = 0
+if (empPerson) {
+  const removed = await api(page, `/employees/${empPerson.id}`, { method: 'DELETE' })
+  if (removed.status !== 204) empCleanupFailed += 1
+}
+const empLeftoverDirs = ((await api(page, '/directories')).data?.departments || [])
+  .filter((d) => d.path === empRoot || d.path.startsWith(`${empRoot} /`))
+  .sort((a, b) => b.path.length - a.path.length)
+for (const department of empLeftoverDirs) {
+  const removed = await api(page, `/departments/${department.id}`, { method: 'DELETE' })
+  if (removed.status !== 204) empCleanupFailed += 1
+}
+const empLeftoverPositions = ((await api(page, '/directories')).data?.positions || [])
+  .filter((p) => p.name === empPosition || p.name === empPositionNext)
+for (const position of empLeftoverPositions) {
+  const removed = await api(page, `/positions/${position.id}`, { method: 'DELETE' })
+  if (removed.status !== 204) empCleanupFailed += 1
+}
+const empFinal = (await api(page, '/directories')).data || {}
+const empFinalCount = ((await api(page, '/employees?perPage=1000')).data?.items || []).length
+empCleanupFailed === 0 && empFinalCount === empCountBefore
+  && (empFinal.departments || []).length === empDeptBefore
+  && (empFinal.positions || []).length === empPosBefore
+  ? ok('уборка: сотрудник, подразделения и должности переноса удалены')
+  : fail(`уборка: не удалено ${empCleanupFailed}, сотрудников ${empFinalCount} вместо ${empCountBefore}, подразделений ${(empFinal.departments || []).length} вместо ${empDeptBefore}, должностей ${(empFinal.positions || []).length} вместо ${empPosBefore}`)
+
+// --- Интерфейс: вкладка «Перенос сотрудников» в администрировании ---
+// Пример из файла только проверяется (план), ничего не применяется.
+await page.goto(`${BASE}/admin?tab=structure`, { waitUntil: 'networkidle' })
+const empTab = page.locator('.view-toggle button:has-text("Перенос сотрудников")')
+if (await empTab.count()) {
+  await empTab.first().click()
+  const panel5b = page.locator('.employees-transfer')
+  await panel5b.locator('textarea').first().waitFor({ timeout: 10000 })
+  const exportHref5b = await panel5b.locator('[data-testid="employees-transfer-export-zip"]').getAttribute('href')
+  await panel5b.locator('button:has-text("Вставить пример")').first().click()
+  await panel5b.locator('[data-testid="employees-transfer-check"]').click()
+  await panel5b.locator('[data-testid="employees-transfer-plan"]').waitFor({ timeout: 15000 }).catch(() => null)
+  const entries5b = await panel5b.locator('.transfer-entry').count()
+  const panelText5b = (await panel5b.innerText()) || ''
+  ;(exportHref5b || '').includes('/employees/transfer/export') && entries5b >= 1
+    && panelText5b.includes('Сотрудников в файле')
+    ? ok(`интерфейс: вкладка «Перенос сотрудников» показывает план примера (${entries5b} записей) и ссылку на выгрузку`)
+    : fail(`интерфейс: вкладка «Перенос сотрудников» — записей ${entries5b}, ссылка ${exportHref5b}`)
+} else {
+  fail('интерфейс: вкладка «Перенос сотрудников» не найдена')
 }
 
 if (errors.length) {

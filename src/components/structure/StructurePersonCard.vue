@@ -34,12 +34,18 @@ const directLabel = computed(() => {
   return parts.join(' + ')
 })
 const branchCount = computed(() => Number(props.node.branchCount) || 0)
+/** Лист — подчинённых нет: карточка уже и без кнопки раскрытия. */
+const isLeaf = computed(() => childCount.value === 0)
 </script>
 
 <template>
   <article
     class="person-node"
-    :class="{ 'person-node--path': onPath, 'person-node--selected': selected }"
+    :class="{
+      'person-node--path': onPath,
+      'person-node--selected': selected,
+      'person-node--leaf': isLeaf,
+    }"
     tabindex="0"
     role="button"
     :aria-label="`${person.fullName}: подробнее`"
@@ -67,7 +73,7 @@ const branchCount = computed(() => Number(props.node.branchCount) || 0)
     </div>
 
     <div v-if="directLabel" class="counts">
-      <span title="Прямые подчинённые"><AppIcon name="users" :size="11" /> {{ directLabel }}</span>
+      <span title="Прямые подчинённые"><AppIcon name="users" :size="10" /> {{ directLabel }}</span>
       <span v-if="branchCount > childCount" title="Подчинённые во всей ветке">
         {{ branchCount }} в ветке
       </span>
@@ -81,15 +87,21 @@ const branchCount = computed(() => Number(props.node.branchCount) || 0)
       @click.stop="emit('toggle', node.id)"
     >
       Подчинённые: {{ childCount }}
-      <AppIcon :name="expanded ? 'chevronUp' : 'chevronDown'" :size="12" />
+      <AppIcon :name="expanded ? 'chevronUp' : 'chevronDown'" :size="11" />
     </button>
   </article>
 </template>
 
 <style scoped>
+/*
+ * Компактная карточка: на схеме «Люди» карточек сотни, и каждая лишняя
+ * сотня пикселей в ширину разворачивает схему за пределы экрана. Узел с
+ * подчинёнными — 176px, лист — 156px: ФИО в две строки, должность и
+ * подразделение по одной, счётчики одной строкой.
+ */
 .person-node {
   position: relative;
-  width: 220px;
+  width: 176px;
   display: flex;
   flex-direction: column;
   background: var(--color-surface);
@@ -98,6 +110,7 @@ const branchCount = computed(() => Number(props.node.branchCount) || 0)
   box-shadow: var(--shadow-1);
   cursor: pointer;
 }
+.person-node--leaf { width: 156px; }
 .person-node:hover { box-shadow: var(--shadow-2); }
 .person-node:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .person-node--path { border-color: var(--color-primary); }
@@ -108,57 +121,62 @@ const branchCount = computed(() => Number(props.node.branchCount) || 0)
 .fn-badge {
   position: absolute;
   top: -9px;
-  left: 10px;
-  padding: 0 7px;
+  left: 8px;
+  padding: 0 6px;
   border: 1px dashed var(--color-text-muted);
   border-radius: 999px;
   background: var(--color-surface);
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: 9.5px;
 }
 .me-badge {
   position: absolute;
   top: -9px;
-  right: 10px;
-  padding: 1px 8px;
+  right: 8px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--color-primary);
   color: #fff;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
 }
-.body { display: flex; gap: 10px; align-items: center; padding: 12px 12px 8px; min-width: 0; }
-.text { display: flex; flex-direction: column; min-width: 0; }
+.body { display: flex; gap: 8px; align-items: center; padding: 9px 9px 6px; min-width: 0; }
+.body .avatar { width: 26px; height: 26px; font-size: 10.5px; }
+.text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .text strong {
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.text small {
-  font-size: 11px;
-  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.25;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.text .unit { color: var(--color-primary-dark); -webkit-line-clamp: 1; }
+.text small {
+  font-size: 10.5px;
+  line-height: 1.25;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.text .unit { color: var(--color-primary-dark); }
 .counts {
   display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  padding: 0 12px 10px;
-  font-size: 11px;
+  gap: 4px;
+  flex-wrap: nowrap;
+  padding: 0 9px 7px;
+  font-size: 10.5px;
   color: var(--color-text-muted);
+  overflow: hidden;
 }
 .counts span {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--color-group-bg);
+  white-space: nowrap;
 }
 .toggle {
   display: flex;
@@ -166,13 +184,13 @@ const branchCount = computed(() => Number(props.node.branchCount) || 0)
   justify-content: center;
   gap: 4px;
   margin-top: auto;
-  padding: 7px;
+  padding: 5px;
   border: 0;
   border-top: 1px solid var(--color-border);
   border-radius: 0 0 8px 8px;
   background: var(--color-group-bg);
   color: var(--color-primary-dark);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }

@@ -397,6 +397,92 @@ function mockTransferPlan() {
 }
 
 /**
+ * Документ `podelu.employees` из данных mock-режима — чтобы выгрузка и
+ * загрузка переноса сотрудников работали без сервера.
+ */
+function mockEmployeesTransferDocument() {
+  const departments = mockStructureState.departments
+  return {
+    format: 'podelu.employees',
+    version: 1,
+    exportedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+    source: { employees: mockEmployees.length },
+    employees: mockEmployees.map((e) => ({
+      email: (e.email || '').toLowerCase(),
+      externalId: e.sourceId || '',
+      fullName: e.fullName || '',
+      phone: e.phone || '',
+      phoneExt: e.phoneExt || '',
+      telegram: e.telegram || '',
+      birthDate: e.birthDate || '',
+      workMode: e.workMode || '',
+      location: e.location || '',
+      isActive: e.isActive !== false,
+      position: e.position || '',
+      department: e.departmentId ? mockDepartmentPath(departments, e.departmentId) : '',
+      manager: '',
+    })),
+  }
+}
+
+/** План переноса сотрудников для mock-режима: те же поля, что у сервера. */
+function mockEmployeesTransferPlan() {
+  const field = (name, extra = {}) => ({
+    field: name,
+    label: name === 'position' ? 'Должность' : 'Телефон',
+    kind: 'text',
+    current: name === 'position' ? 'Инженер' : '',
+    incoming: name === 'position' ? 'Ведущий инженер' : '+7 900 000-00-01',
+    conflict: name === 'position',
+    choices: name === 'position' ? ['current', 'incoming', 'custom'] : ['incoming'],
+    choice: name === 'position' ? 'current' : 'incoming',
+    value: null,
+    note: null,
+    ...extra,
+  })
+  return {
+    source: 'podelu.employees',
+    canApply: true,
+    summary: {
+      employees: 2, create: 1, update: 1, unchanged: 0, conflicts: 1,
+      newDepartments: 1, newPositions: 1, photos: 0, errors: 0, warnings: 1,
+    },
+    employees: [
+      {
+        key: 'anna.petrova@company.ru',
+        line: 1,
+        action: 'update',
+        employeeId: 2,
+        fullName: 'Каменских Ирина Львовна',
+        email: 'anna.petrova@company.ru',
+        externalId: '101',
+        fields: [field('position'), field('phone')],
+        errors: [],
+        warnings: [],
+      },
+      {
+        key: 'petr.sidorov@company.ru',
+        line: 2,
+        action: 'create',
+        employeeId: null,
+        fullName: 'Сидоров Пётр Иванович',
+        email: 'petr.sidorov@company.ru',
+        externalId: '102',
+        fields: [field('position', { conflict: false, choices: ['incoming'], choice: 'incoming' })],
+        errors: [],
+        warnings: ['Руководитель «director@company.ru» не найден — назначение пропущено'],
+      },
+    ],
+    departments: [
+      { key: -1, parent_key: null, name: 'Продажи', path: 'Продажи', kind: 'department', sort_order: 110 },
+    ],
+    positions: [{ key: -1, name: 'Ведущий инженер' }],
+    errors: [],
+    warnings: [],
+  }
+}
+
+/**
  * Блоки карточки сотрудника в mock-режиме: функциональные руководители,
  * счётчик активных функциональных подчинённых и замещения (обе стороны).
  */
@@ -521,6 +607,39 @@ const mockRepo = {
   async importStructureTransfer(payload = {}) {
     await delay()
     return { applied: !!payload.apply, ...mockTransferPlan() }
+  },
+  /**
+   * Ссылка на выгрузку сотрудников (mock-режим): документ собирается из
+   * демо-данных и отдаётся как data-URL — сервера в этом режиме нет.
+   */
+  employeesTransferExportUrl: (format = 'json') => {
+    const text = JSON.stringify(mockEmployeesTransferDocument(), null, 2)
+    if (format === 'csv') {
+      const rows = ['Email;Табельный номер;ФИО;Телефон;Вн. номер;Telegram;Дата рождения;'
+        + 'Режим работы;Город;Активен;Должность;Подразделение;Руководитель']
+      for (const e of mockEmployeesTransferDocument().employees) {
+        rows.push([
+          e.email, e.externalId, e.fullName, e.phone, e.phoneExt, e.telegram, e.birthDate,
+          e.workMode, e.location, e.isActive ? 'да' : 'нет', e.position, e.department, e.manager,
+        ].join(';'))
+      }
+      return `data:text/csv;charset=utf-8,${encodeURIComponent(rows.join('\n'))}`
+    }
+    return `data:application/json;charset=utf-8,${encodeURIComponent(text)}`
+  },
+  /**
+   * Загрузка файла переноса сотрудников (mock-режим): данные не меняются,
+   * возвращается образец плана — чтобы интерфейс можно было собрать без
+   * сервера. Ошибки плана в mock-режиме не воспроизводятся.
+   */
+  async importEmployeesTransfer(payload = {}) {
+    await delay()
+    return { applied: !!payload.apply, ...mockEmployeesTransferPlan() }
+  },
+  /** Загрузка архива с фотографиями (mock-режим): тот же образец плана. */
+  async importEmployeesTransferFile(file, options = {}) {
+    await delay()
+    return { applied: !!options.apply, ...mockEmployeesTransferPlan() }
   },
   /** Назначения руководителей отдела (mock-режим). */
   async departmentLeads(deptId) {
@@ -1401,6 +1520,29 @@ const httpRepo = {
   importStructureTransfer: (payload) => http.post('/structure/transfer/import', payload),
   /** Ссылка на выгрузку файла переноса структуры (podelu.org-structure). */
   structureTransferExportUrl: () => buildCsvUrl('/structure/transfer/export'),
+  /**
+   * Перенос сотрудников между окружениями в два шага: {content, decisions,
+   * overwritePortalEdits, apply}. apply=false — план; apply=true — применение
+   * одной транзакцией; при ошибках сервер отвечает 409 с тем же планом в
+   * payload.
+   */
+  importEmployeesTransfer: (payload) => http.post('/employees/transfer/import', payload),
+  /**
+   * Тот же перенос файлом: JSON, CSV или ZIP-архив с фотографиями. Решения
+   * передаются полем `decisions` строкой JSON.
+   */
+  importEmployeesTransferFile: (file, options = {}) => {
+    const form = new FormData()
+    form.append('file', file)
+    form.append('apply', options.apply ? 'true' : 'false')
+    form.append('overwritePortalEdits', options.overwritePortalEdits ? 'true' : 'false')
+    if (options.decisions && Object.keys(options.decisions).length) {
+      form.append('decisions', JSON.stringify(options.decisions))
+    }
+    return http.postForm('/employees/transfer/import', form)
+  },
+  /** Ссылка на выгрузку сотрудников: json, csv или zip с фотографиями. */
+  employeesTransferExportUrl: (format = 'json') => buildCsvUrl('/employees/transfer/export', { format }),
   /** Состояние системы: проверки базы данных, миграций, таблиц и диска. */
   systemHealth: () => http.get('/system/health'),
   /** История изменений сущности: {items, total, page, perPage, pages}. */

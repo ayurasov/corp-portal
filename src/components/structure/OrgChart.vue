@@ -28,6 +28,8 @@ const props = defineProps({
   zoom: { type: Number, default: 1 },
   focusId: { type: [String, Number], default: null },
   stackLeaves: { type: Boolean, default: true },
+  /** Плотная раскладка: меньше расстояния между узлами и отступы холста. */
+  compact: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:zoom'])
 
@@ -133,7 +135,12 @@ defineExpose({ fit, scrollTo })
     @wheel="onWheel"
   >
     <div class="oc-spacer" :style="{ width: `${spacer.width}px`, height: `${spacer.height}px` }">
-      <div ref="canvas" class="oc-canvas" :class="`oc--${orientation}`" :style="scaled">
+      <div
+        ref="canvas"
+        class="oc-canvas"
+        :class="[`oc--${orientation}`, { 'oc--compact': compact }]"
+        :style="scaled"
+      >
         <ul class="oc-level oc-root">
           <OrgChartBranch
             v-for="node in forest"
@@ -194,6 +201,25 @@ defineExpose({ fit, scrollTo })
 .oc--vertical .oc-level--stack > .oc-node:first-child::before { top: 0; height: 50%; }
 .oc--vertical .oc-level--stack > .oc-node::after { display: none; }
 .oc--vertical .oc-level--stack > .oc-node--path::before { border-color: var(--oc-path) !important; }
+
+/* Смешанный уровень: ветви в ряд, листья столбиком — схема растёт вниз, а не в ширину */
+.oc--vertical .oc-level--mixed { align-items: flex-start; }
+/* У обёртки нет карточки: уровень начинается сразу от шины, вертикаль рисует он сам */
+.oc--vertical .oc-node--group { padding-top: 0; }
+.oc--vertical .oc-node--group::after { border-left: 0; }
+/* Столбик листьев в обёртке: без пустой колонки слева, ствол сразу от шины */
+.oc--vertical .oc-node--group-leaves::after { display: none; }
+.oc--vertical .oc-node--group-leaves::before { right: auto; left: 0; width: 14px; }
+.oc--vertical .oc-node--group-leaves > .oc-level--stack { grid-template-columns: 0 28px auto; }
+.oc--vertical .oc-node--group-leaves > .oc-level--stack::before { display: none; }
+
+/* Плотная раскладка: меньше расстояния между уровнями и отступы холста */
+.oc-canvas.oc--compact { --oc-gap: 18px; padding: 16px; }
+.oc--compact .oc-node { padding-left: 5px; padding-right: 5px; }
+.oc--compact.oc--vertical .oc-level--stack { grid-template-columns: 1fr 24px 1fr; }
+.oc--compact.oc--vertical .oc-level--stack > .oc-node::before { left: -12px; width: 12px; }
+.oc--compact.oc--vertical .oc-node--group-leaves::before { width: 12px; }
+.oc--compact.oc--vertical .oc-node--group-leaves > .oc-level--stack { grid-template-columns: 0 24px auto; }
 
 /* Функциональное подчинение — пунктир */
 .oc--vertical .oc-node--functional::after { border-left-style: dashed; }

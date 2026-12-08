@@ -22,6 +22,7 @@ from app.org import rules
 from app.org import importer
 from app.org import lines as line_rules
 from app.org import transfer
+from app.org import employee_transfer
 from app.org.departments import AMBIGUOUS, has_sibling_name, ids_by_names, resolve_by_name
 from app.org.snapshot import flat_departments, get_structure_snapshot
 from app.org.state import bump_structure_version
@@ -1844,6 +1845,132 @@ def import_structure_transfer():
               details={"summary": payload["summary"],
                        "departments": [item["path"] for item in payload["departments"]][:50],
                        "missingInFile": payload["missingInFile"][:50]})
+    return jsonify(applied=True, **payload)
+
+
+# --- Перенос сотрудников между окружениями (релиз 1.8.0, порция 5б) ---
+
+def _employee_photos_for_export() -> dict:
+    """Фотографии сотрудников для ZIP-выгрузки: ``{сотрудник: (имя, байты)}``.
+
+    Файла нет на диске — сотрудник выгружается без фотографии: выгрузка от
+    этого не падает, карточка просто останется без ссылки на фото.
+    """
+    photos: dict = {}
+    photos_dir = current_app.config["PHOTOS_DIR"]
+    for employee in Employee.query.filter(Employee.photo_file.isnot(None)).all():
+        path = os.path.join(photos_dir, employee.photo_file)
+        try:
+            with open(path, "rb") as handle:
+                blob = handle.read()
+        except OSError:
+            continue
+        extension = os.path.splitext(employee.photo_file)[1].lower() or ".jpg"
+        photos[employee.id] = (f"avatars/{employee.id}{extension}", blob)
+    return photos
+
+
+@portal_bp.route("/employees/transfer/export", methods=["GET"])
+@require_capability("org.manage")
+def export_employees_transfer():
+    """Файл ``podelu.employees`` со всеми карточками сотрудников.
+
+    Формат — ``json`` (по умолчанию), ``csv`` (разделитель «;», русские
+    заголовки) или ``zip`` (документ и папка ``avatars/`` с фотографиями).
+    Учётные записи в файл не попадают: доступ выдаётся отдельно.
+    """
+    fmt = (request.args.get("format") or "json").strip().lower()
+    stamp = dt.date.today().isoformat()
+    headers = {
+        "Content-Disposition": f'attachment; filename="podelu-employees-{stamp}.{fmt}"',
+        "Cache-Control": "no-store",
+    }
+    if fmt == "csv":
+        # BOM — чтобы табличный редактор не принял кириллицу за другую кодировку
+        text = "\ufeff" + employee_transfer.export_csv()
+        return current_app.response_class(text, mimetype="text/csv", headers=headers)
+    if fmt == "zip":
+        blob = employee_transfer.export_zip(_employee_photos_for_export())
+        return current_app.response_class(blob, mimetype="application/zip", headers=headers)
+    if fmt != "json":
+        return jsonify(error="invalid_request",
+                       message="Формат выгрузки: json, csv или zip"), 400
+    payload = employee_transfer.export_document()
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    return current_app.response_class(text, mimetype="application/json", headers=headers)
+
+
+@portal_bp.route("/employees/transfer/import", methods=["POST"])
+@require_capability("org.manage")
+def import_employees_transfer():
+    """Загрузка файла ``podelu.employees``: план и применение.
+
+    Тело — JSON ``{"content": текст файла, "decisions": {...},
+    "overwritePortalEdits": bool, "apply": bool}`` либо файл ``file``
+    (multipart: JSON, CSV или ZIP с фотографиями; решения тогда передаются
+    полем ``decisions`` строкой JSON). Без ``apply`` возвращается только план;
+    с ``apply`` план применяется одной транзакцией.
+    """
+    decisions: dict = {}
+    upload = request.files.get("file")
+    if upload is not None:
+        blob = upload.read()
+        # ZIP узнаётся по сигнатуре; всё остальное — текст JSON или CSV
+        source = blob if blob[:2] == b"PK" else blob.decode("utf-8-sig", errors="replace")
+        apply = _import_flag(request.form.get("apply"))
+        overwrite = _import_flag(request.form.get("overwritePortalEdits"))
+        raw_decisions = request.form.get("decisions")
+        if raw_decisions:
+            try:
+                parsed = json.loads(raw_decisions)
+            except ValueError:
+                return jsonify(error="invalid_request",
+                               message="Решения переданы некорректным JSON"), 400
+            decisions = parsed if isinstance(parsed, dict) else {}
+    else:
+        body = request.get_json(silent=True) or {}
+        raw = body.get("content")
+        if not isinstance(raw, str):
+            return jsonify(error="invalid_request",
+                           message="Файл переноса не передан"), 400
+        source = raw
+        apply = _import_flag(body.get("apply"))
+        overwrite = _import_flag(body.get("overwritePortalEdits"))
+        raw_decisions = body.get("decisions")
+        decisions = raw_decisions if isinstance(raw_decisions, dict) else {}
+
+    options = {
+        "max_depth": _org_max_depth(),
+        "decisions": decisions,
+        "overwrite_portal_edits": overwrite,
+        "photos_dir": current_app.config["PHOTOS_DIR"],
+    }
+    try:
+        if not apply:
+            plan = employee_transfer.plan_transfer(source, **options)
+            return jsonify(applied=False, **plan.as_dict())
+        plan, applied = employee_transfer.apply_transfer(source, **options)
+    except employee_transfer.TransferFormatError as error:
+        db.session.rollback()
+        return jsonify(error="invalid_request", message=str(error)), 400
+    except IntegrityError:
+        # гонка: сотрудника или справочник изменили между проверкой и записью
+        db.session.rollback()
+        return jsonify(error="import_conflict",
+                       message="Данные изменились во время переноса — "
+                               "повторите проверку"), 409
+
+    if not applied:
+        db.session.rollback()
+        return jsonify(error="import_has_errors", message="Исправьте ошибки в файле",
+                       applied=False, **plan.as_dict()), 409
+
+    db.session.commit()
+    payload = plan.as_dict()
+    audit.log("employees.transferred", "employee", None,
+              details={"summary": payload["summary"],
+                       "employees": [entry["email"] or entry["fullName"]
+                                     for entry in payload["employees"]][:50]})
     return jsonify(applied=True, **payload)
 
 
