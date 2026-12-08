@@ -1,11 +1,14 @@
 // Проверка возможностей v1.8.0: порция 1 (модель подразделений, назначения
-// руководителей, правила циклов и глубины, снимок структуры, счётчики, аудит)
-// и порция 2а (сквозной переход на department_id: фильтры, справочник с путём,
-// обязанности, пользователи, переходы в интерфейсе).
+// руководителей, правила циклов и глубины, снимок структуры, счётчики, аудит),
+// порция 2а (сквозной переход на department_id: фильтры, справочник с путём,
+// обязанности, пользователи, переходы в интерфейсе), порция 2б (функциональное
+// подчинение и замещения) и порция 2в (уникальность названия подразделения
+// среди соседей).
 // Запуск: tools/ui/run_limited.sh node tools/ui/check_v180.mjs
 //
 // Скрипт обращается к стенду по HTTP и убирает за собой: тестовый отдел
-// удаляется, назначение руководителя снимается, настройка глубины возвращается.
+// удаляется, назначение руководителя снимается, настройка глубины возвращается,
+// линии подчинения и замещения удаляются, проверочные подразделения убираются.
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
 const BASE = process.env.CP_BASE || 'http://192.168.2.129:4090'
@@ -551,6 +554,98 @@ if (!linePair) {
   } else {
     fail(`аудит: неожиданный ответ ${auditEmployee.status}`)
   }
+}
+
+// --- Порция 2в: уникальность названия среди соседей ---
+const mark = Date.now().toString(36)
+const twinName = `Отдел-тёзка ${mark}`
+const madeDeptIds = []
+/** Создать подразделение; успешные идентификаторы запоминаются для уборки. */
+async function makeDept(name, parentId) {
+  const body = { name }
+  if (parentId !== undefined) body.parentId = parentId
+  const res = await api(page, '/departments', { method: 'POST', body })
+  if (res.status === 201 && res.data?.id) madeDeptIds.push(res.data.id)
+  return res
+}
+
+const parentA = await makeDept(`Проверка 2в — родитель А ${mark}`)
+const parentB = await makeDept(`Проверка 2в — родитель Б ${mark}`)
+if (parentA.status !== 201 || parentB.status !== 201) {
+  fail(`тёзки: не удалось создать родителей — ${parentA.status} / ${parentB.status}`)
+} else {
+  const twinA = await makeDept(twinName, parentA.data.id)
+  const twinB = await makeDept(twinName, parentB.data.id)
+  twinA.status === 201 && twinB.status === 201 && twinA.data.id !== twinB.data.id
+    ? ok('тёзки: одинаковые названия в разных родителях допустимы')
+    : fail(`тёзки: в разных родителях — ${twinA.status} / ${twinB.status}`)
+
+  const sameParent = await api(page, '/departments', {
+    method: 'POST', body: { name: twinName, parentId: parentA.data.id },
+  })
+  sameParent.status === 409
+    ? ok('тёзки: одноимённый сосед отклонён (409)')
+    : fail(`тёзки: одноимённый сосед вернул ${sameParent.status}`)
+
+  const otherCase = await api(page, '/departments', {
+    method: 'POST', body: { name: twinName.toUpperCase(), parentId: parentA.data.id },
+  })
+  otherCase.status === 409
+    ? ok('тёзки: название сравнивается без учёта регистра (409)')
+    : fail(`тёзки: другой регистр вернул ${otherCase.status}`)
+
+  const rootName = `Корневой тёзка ${mark}`
+  const rootFirst = await makeDept(rootName)
+  const rootSecond = await api(page, '/departments', { method: 'POST', body: { name: rootName } })
+  rootFirst.status === 201 && rootSecond.status === 409
+    ? ok('тёзки: два корневых подразделения с одинаковым названием отклонены (409)')
+    : fail(`тёзки: корневые — ${rootFirst.status} / ${rootSecond.status}`)
+
+  if (twinA.status === 201 && twinB.status === 201) {
+    const neighbour = await makeDept(`Сосед ${mark}`, parentA.data.id)
+    if (neighbour.status === 201) {
+      const rename = await api(page, `/departments/${neighbour.data.id}`, {
+        method: 'PATCH', body: { name: twinName },
+      })
+      rename.status === 409
+        ? ok('тёзки: переименование в имя соседа отклонено (409)')
+        : fail(`тёзки: переименование вернуло ${rename.status}`)
+    } else {
+      fail(`тёзки: не удалось создать соседа — ${neighbour.status}`)
+    }
+
+    const move = await api(page, `/departments/${twinB.data.id}`, {
+      method: 'PATCH', body: { parentId: parentA.data.id },
+    })
+    move.status === 409
+      ? ok('тёзки: перенос к одноимённому соседу отклонён (409)')
+      : fail(`тёзки: перенос к тёзке вернул ${move.status}`)
+
+    const freeMove = await api(page, `/departments/${twinB.data.id}`, {
+      method: 'PATCH', body: { parentId: null },
+    })
+    freeMove.status === 204
+      ? ok('тёзки: перенос туда, где имя свободно, проходит')
+      : fail(`тёзки: перенос на свободное место вернул ${freeMove.status}`)
+
+    const dirsTwin = await api(page, '/directories')
+    const paths = new Map((dirsTwin.data?.departments || []).map((d) => [d.id, d.path]))
+    const pathA = paths.get(twinA.data.id)
+    const pathB = paths.get(twinB.data.id)
+    pathA && pathB && pathA !== pathB && pathA.endsWith(twinName)
+      ? ok(`тёзки: справочник различает одноимённые отделы путём («${pathA}» / «${pathB}»)`)
+      : fail(`тёзки: пути не различаются — ${pathA} / ${pathB}`)
+  }
+
+  // --- Уборка: сначала вложенные, затем родители ---
+  let cleanupFailed = 0
+  for (const id of [...madeDeptIds].reverse()) {
+    const removed = await api(page, `/departments/${id}`, { method: 'DELETE' })
+    if (removed.status !== 204) cleanupFailed += 1
+  }
+  cleanupFailed === 0
+    ? ok(`уборка: проверочные подразделения удалены (${madeDeptIds.length})`)
+    : fail(`уборка: не удалось удалить подразделений — ${cleanupFailed}`)
 }
 
 if (errors.length) {

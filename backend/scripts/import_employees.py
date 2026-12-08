@@ -51,22 +51,32 @@ def main() -> None:
             print(f"демо-сотрудники удалены: {removed}")
 
         # departments: реальные подразделения из карточек + существующие
+        # названия могут повторяться в разных ветках структуры (релиз 1.8.0),
+        # поэтому по названию хранится список, а не один отдел
         dept_names = sorted({r["department"] for r in records if r.get("department")})
-        dept_by_name = {d.name: d for d in Department.query.all()}
+        dept_by_name: dict[str, list] = {}
+        for d in Department.query.all():
+            dept_by_name.setdefault((d.name or "").lower(), []).append(d)
         for name in dept_names:
-            if name not in dept_by_name:
+            if name.lower() not in dept_by_name:
                 d = Department(name=name)
                 db.session.add(d)
-                dept_by_name[name] = d
+                dept_by_name.setdefault(name.lower(), []).append(d)
         db.session.flush()
 
         existing = {e.full_name: e for e in Employee.query.all()}
         created = updated = 0
+        ambiguous_depts = 0
         missing_photo = []
 
         for r in records:
             fio = r["fio"].strip()
-            dept = dept_by_name.get(r.get("department", "").strip())
+            found = dept_by_name.get(r.get("department", "").strip().lower()) or []
+            dept = found[0] if len(found) == 1 else None
+            if len(found) > 1:
+                # одноимённые отделы в разных ветках: по названию выбрать один
+                # нельзя — отдел не трогаем и считаем пропуск
+                ambiguous_depts += 1
             bd = r.get("birthday") or None
             photo = r.get("file") or None
             if photo and not (photos_dir / photo).is_file():
@@ -99,6 +109,9 @@ def main() -> None:
         total = Employee.query.count()
         print(f"итог: создано {created}, обновлено {updated}, всего сотрудников {total}")
         print(f"отделов: {len(dept_names)} (реальные подразделения портала)")
+        if ambiguous_depts:
+            print(f"внимание: {ambiguous_depts} карточек с неоднозначным названием отдела — "
+                  "отдел не изменён")
         if missing_photo:
             print(f"внимание: {len(missing_photo)} карточек без файла фото: {missing_photo[:5]}")
 

@@ -172,8 +172,11 @@ def main() -> None:
         rows = json.loads(Path(args.source).read_text(encoding="utf-8"))
         print(f"источник: {args.source} — {len(rows)} карточек")
 
-        # справочники
-        dept_by_name = {d.name: d for d in Department.query.all()}
+        # справочники: названия отделов могут повторяться в разных ветках
+        # структуры (релиз 1.8.0), поэтому по названию хранится список
+        dept_by_name: dict[str, list] = {}
+        for d in Department.query.all():
+            dept_by_name.setdefault((d.name or "").lower(), []).append(d)
         pos_by_name = {p.name: p for p in Position.query.all()}
         employees = Employee.query.all()
         by_source = {e.source_id: e for e in employees if e.source_id}
@@ -183,6 +186,7 @@ def main() -> None:
 
         created = updated = skipped = 0
         created_depts = created_positions = 0
+        ambiguous_depts = 0
         missing_photo = []
         # связи «сотрудник → руководитель» в терминах source_id: заполняются
         # вторым проходом, когда все карточки уже в базе
@@ -230,14 +234,20 @@ def main() -> None:
                 updated += 1
 
             if department:
-                dept = dept_by_name.get(department)
-                if dept is None:
+                found = dept_by_name.get(department.lower()) or []
+                if len(found) == 1:
+                    emp.department_id = found[0].id
+                elif len(found) > 1:
+                    # одноимённые отделы в разных ветках: по названию выбрать
+                    # один нельзя — отдел не трогаем и считаем пропуск
+                    ambiguous_depts += 1
+                else:
                     dept = Department(name=department[:160])
                     db.session.add(dept)
                     db.session.flush()
-                    dept_by_name[department] = dept
+                    dept_by_name.setdefault(department.lower(), []).append(dept)
                     created_depts += 1
-                emp.department_id = dept.id
+                    emp.department_id = dept.id
 
             if position:
                 pos = pos_by_name.get(position)
@@ -296,6 +306,9 @@ def main() -> None:
         print(f"должность заполнена у {with_pos}, отдел у {with_dept}, "
               f"руководитель у {with_mgr} (пропущено связей: {skipped_links})")
         print(f"добавлено справочников: отделов +{created_depts}, должностей +{created_positions}")
+        if ambiguous_depts:
+            print(f"внимание: {ambiguous_depts} карточек с неоднозначным названием отдела — "
+                  "отдел не изменён")
         print(f"иерархия отделов: связей {len(dept_links)}, отделов верхнего уровня {roots}")
         if missing_photo:
             print(f"внимание: {len(missing_photo)} карточек без файла фото: {missing_photo[:5]}")

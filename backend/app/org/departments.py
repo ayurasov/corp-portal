@@ -48,3 +48,25 @@ def resolve_by_name(name: str) -> tuple[int | None, str | None]:
     if not matched:
         return None, NOT_FOUND
     return None, AMBIGUOUS
+
+
+def has_sibling_name(name: str, parent_id, exclude_id=None) -> bool:
+    """Есть ли у родителя отдел с таким названием — без учёта регистра.
+
+    Уникальность названия действует среди соседей: внутри одного родителя
+    (а для корневых отделов — среди корневых). Сравнение идёт на стороне
+    Python: SQLite приводит в нижний регистр только латиницу, а названия
+    отделов — кириллицей. ``exclude_id`` — отдел, который не сравнивается
+    сам с собой при правке.
+    """
+    wanted = normalize_text(name).lower()
+    if not wanted:
+        return False
+    query = Department.query
+    if parent_id is None:
+        query = query.filter(Department.parent_id.is_(None))
+    else:
+        query = query.filter(Department.parent_id == parent_id)
+    if exclude_id is not None:
+        query = query.filter(Department.id != exclude_id)
+    return any(normalize_text(d.name or "").lower() == wanted for d in query.all())

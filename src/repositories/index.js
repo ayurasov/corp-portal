@@ -113,6 +113,20 @@ const mockStructureState = {
 }
 
 /**
+ * Есть ли у родителя отдел с таким названием — без учёта регистра, как на
+ * сервере (релиз 1.8.0, порция 2в). Название уникально среди соседей, а не
+ * во всей компании: одинаковые названия в разных ветках допустимы.
+ */
+function hasSiblingDepartmentName(name, parentId, excludeId = null) {
+  const wanted = String(name || '').trim().toLowerCase()
+  if (!wanted) return false
+  const parent = parentId === null || parentId === undefined ? null : Number(parentId)
+  return mockStructureState.departments.some((d) => (d.parentId ?? null) === parent
+    && d.id !== excludeId
+    && String(d.name || '').trim().toLowerCase() === wanted)
+}
+
+/**
  * Собрать дерево отделов mock-режима: сортировка по (sortOrder, name) на
  * каждом уровне — как на сервере; клиент это дерево не пересортировывает.
  */
@@ -358,8 +372,11 @@ const mockRepo = {
     await delay()
     const name = String(payload.name || '').trim()
     if (!name) throw mockError('invalid_request', 'Название отдела обязательно')
-    if (mockStructureState.departments.some((d) => d.name === name)) {
-      throw mockError('invalid_request', 'Отдел с таким названием уже есть')
+    const parentId = payload.parentId ?? null
+    // название уникально среди соседей — внутри родителя, без учёта регистра
+    if (hasSiblingDepartmentName(name, parentId)) {
+      throw mockError('invalid_request',
+        'В этом подразделении уже есть отдел с таким названием', 409)
     }
     const item = {
       id: nextMockId(mockStructureState.departments),
@@ -367,7 +384,7 @@ const mockRepo = {
       description: String(payload.description || ''),
       kind: String(payload.kind || 'department').slice(0, 32),
       sortOrder: Number(payload.sortOrder ?? 100),
-      parentId: payload.parentId ?? null,
+      parentId,
       reportsToNone: !!payload.reportsToNone,
       directCount: 0,
       totalCount: 0,
@@ -382,18 +399,23 @@ const mockRepo = {
     await delay()
     const item = mockStructureState.departments.find((d) => d.id === Number(id))
     if (!item) throw mockError('not_found', 'Отдел не найден')
+    // значения сначала вычисляются и проверяются, и только потом присваиваются
+    let name = item.name
     if (payload.name != null) {
-      const name = String(payload.name).trim()
+      name = String(payload.name).trim()
       if (!name) throw mockError('invalid_request', 'Название не может быть пустым')
-      if (mockStructureState.departments.some((d) => d.name === name && d.id !== item.id)) {
-        throw mockError('invalid_request', 'Отдел с таким названием уже есть')
-      }
-      item.name = name
     }
+    const parentId = payload.parentId !== undefined ? (payload.parentId ?? null) : (item.parentId ?? null)
+    // уникальность проверяется и при переименовании, и при переносе
+    if (hasSiblingDepartmentName(name, parentId, item.id)) {
+      throw mockError('invalid_request',
+        'В этом подразделении уже есть отдел с таким названием', 409)
+    }
+    if (payload.name != null) item.name = name
     if (payload.description != null) item.description = String(payload.description)
     if (payload.kind != null) item.kind = String(payload.kind).slice(0, 32)
     if (payload.sortOrder != null) item.sortOrder = Number(payload.sortOrder)
-    if (payload.parentId !== undefined) item.parentId = payload.parentId ?? null
+    if (payload.parentId !== undefined) item.parentId = parentId
     if (payload.reportsToNone !== undefined) item.reportsToNone = !!payload.reportsToNone
     return { id: item.id }
   },

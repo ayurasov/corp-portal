@@ -6,6 +6,7 @@ import os
 
 from flask import current_app, jsonify, request, send_from_directory
 from sqlalchemy import false, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.auth.security import current_user_id, login_required
@@ -18,7 +19,7 @@ from app.models import (ActingAssignment, Announcement, AnnouncementRead,
                         Employee, PolicyDocument, Position, ReportingLine, User)
 from app.org import rules
 from app.org import lines as line_rules
-from app.org.departments import AMBIGUOUS, ids_by_names, resolve_by_name
+from app.org.departments import AMBIGUOUS, has_sibling_name, ids_by_names, resolve_by_name
 from app.org.snapshot import get_structure_snapshot
 from app.org.state import bump_structure_version
 from app.portal import portal_bp
@@ -1332,8 +1333,6 @@ def create_department():
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify(error="invalid_request", message="Название отдела обязательно"), 400
-    if Department.query.filter_by(name=name).first() is not None:
-        return jsonify(error="invalid_request", message="Отдел с таким названием уже есть"), 400
     kind, kind_error = _department_kind(data, "department")
     if kind_error:
         return jsonify(error="invalid_request", message=kind_error), 400
@@ -1354,6 +1353,11 @@ def create_department():
         if parent is None:
             return jsonify(error="invalid_request", message="Родительский отдел не найден"), 400
 
+    # название уникально среди соседей — внутри родителя, без учёта регистра
+    if has_sibling_name(name, parent_id):
+        return jsonify(error="invalid_request",
+                       message="В этом подразделении уже есть отдел с таким названием"), 409
+
     _by_id, parents = _department_maps()
     depth = rules.max_depth_after_insert(parent_id, parents)
     limit = _org_max_depth()
@@ -1366,13 +1370,20 @@ def create_department():
                    parent_id=parent_id, kind=kind, sort_order=sort_order,
                    reports_to_none=reports_to_none)
     db.session.add(d)
-    db.session.flush()
-    if rules.has_department_cycle(d.id, parent_id, _by_id):
+    try:
+        db.session.flush()
+        if rules.has_department_cycle(d.id, parent_id, _by_id):
+            db.session.rollback()
+            return jsonify(error="invalid_request",
+                           message="Отдел не может быть вложен в себя или свой отдел"), 409
+        bump_structure_version()
+        db.session.commit()
+    except IntegrityError:
+        # гонка: одноимённый сосед появился между проверкой и записью —
+        # индекс базы ловит её, отвечаем так же, как на проверке
         db.session.rollback()
         return jsonify(error="invalid_request",
-                       message="Отдел не может быть вложен в себя или свой отдел"), 409
-    bump_structure_version()
-    db.session.commit()
+                       message="В этом подразделении уже есть отдел с таким названием"), 409
     audit.log("department.created", "department", d.id,
               details={"name": d.name, "kind": d.kind, "sortOrder": d.sort_order,
                        "reportsToNone": bool(d.reports_to_none),
@@ -1391,25 +1402,28 @@ def update_department(dept_id):
     before = {"name": d.name, "description": d.description or "", "parentId": d.parent_id,
               "kind": d.kind, "sortOrder": d.sort_order,
               "reportsToNone": bool(d.reports_to_none)}
+    # Значения сначала вычисляются и проверяются, и только потом
+    # присваиваются объекту: иначе автосброс SQLAlchemy на проверке
+    # уникальности названия упрётся в индекс базы раньше, чем сработает
+    # сама проверка, и клиент получит 500 вместо понятного 409.
+    new_name = d.name
     if "name" in data:
         name = (data.get("name") or "").strip()
         if not name:
             return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
-        d.name = normalize_text(name)[:160]
+        new_name = normalize_text(name)[:160]
+    new_description = d.description
     if "description" in data:
-        d.description = normalize_text(data.get("description"))
+        new_description = normalize_text(data.get("description"))
     kind, kind_error = _department_kind(data, d.kind)
     if kind_error:
         return jsonify(error="invalid_request", message=kind_error), 400
-    d.kind = kind
     sort_order, sort_error = _department_sort_order(data, d.sort_order)
     if sort_error:
         return jsonify(error="invalid_request", message=sort_error), 400
-    d.sort_order = sort_order
     reports_to_none, reports_error = _department_reports_to_none(data, bool(d.reports_to_none))
     if reports_error:
         return jsonify(error="invalid_request", message=reports_error), 400
-    d.reports_to_none = reports_to_none
 
     new_parent_id = d.parent_id
     if "parentId" in data:
@@ -1431,15 +1445,31 @@ def update_department(dept_id):
     if rules.has_department_cycle(d.id, new_parent_id, by_id):
         return jsonify(error="invalid_request",
                        message="Отдел не может быть вложен в себя или свой отдел"), 409
+    # название уникально среди соседей: и при переименовании, и при переносе
+    if has_sibling_name(new_name, new_parent_id, exclude_id=d.id):
+        return jsonify(error="invalid_request",
+                       message="В этом подразделении уже есть отдел с таким названием"), 409
     depth = rules.max_depth_after_move(d.id, new_parent_id, parents)
     limit = _org_max_depth()
     if depth is not None and depth > limit:
         return jsonify(error="invalid_request",
                        message=f"Глубина структуры превысит предел {limit}: "
                                f"после переноса она станет {depth}"), 409
+    d.name = new_name
+    d.description = new_description
+    d.kind = kind
+    d.sort_order = sort_order
+    d.reports_to_none = reports_to_none
     d.parent_id = new_parent_id
     bump_structure_version()
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        # гонка: одноимённый сосед появился между проверкой и записью —
+        # индекс базы ловит её, отвечаем так же, как на проверке
+        db.session.rollback()
+        return jsonify(error="invalid_request",
+                       message="В этом подразделении уже есть отдел с таким названием"), 409
     after = {"name": d.name, "description": d.description or "", "parentId": d.parent_id,
              "kind": d.kind, "sortOrder": d.sort_order,
              "reportsToNone": bool(d.reports_to_none)}

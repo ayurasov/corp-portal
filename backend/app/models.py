@@ -197,12 +197,17 @@ class Department(db.Model):
       * ``sort_order`` — порядок отделов внутри родителя;
       * ``reports_to_none`` — отдел обрывает цепочку подчинения: его
         руководитель не подчиняется выше (первое лицо компании).
+
+    Название отдела уникально **среди соседей** — внутри одного родителя и
+    без учёта регистра (релиз 1.8.0, порция 2в). Глобальная уникальность
+    снята: одинаковые названия в разных ветках структуры допустимы, поэтому
+    контур работает по идентификатору отдела, а не по названию.
     """
 
     __tablename__ = "departments"
 
     id = db.Column(db.Integer, primary_key=True)
-    name = db.Column(db.String(160), nullable=False, unique=True)
+    name = db.Column(db.String(160), nullable=False)
     description = db.Column(db.Text, default="")
     parent_id = db.Column(db.Integer, db.ForeignKey("departments.id"))
     kind = db.Column(db.String(32), nullable=False, default="department",
@@ -218,6 +223,15 @@ class Department(db.Model):
     # назначения руководителей отдела (релиз 1.8.0)
     leads = db.relationship("DepartmentLead", back_populates="department",
                             cascade="all, delete-orphan")
+
+    # Уникальность названия среди соседей: у двух корневых отделов
+    # ``parent_id`` равен NULL, а NULL в обычном UNIQUE считается различным,
+    # поэтому индекс строится по выражениям.
+    __table_args__ = (
+        db.Index("uq_departments_sibling_name",
+                 db.text("COALESCE(parent_id, 0)"), db.text("lower(name)"),
+                 unique=True),
+    )
 
 
 class DepartmentLead(db.Model):

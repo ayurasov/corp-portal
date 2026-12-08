@@ -179,3 +179,50 @@ describe('mock-репозиторий: функциональное подчин
     })).rejects.toMatchObject({ status: 409 })
   })
 })
+
+describe('mock-репозиторий: уникальность названия среди соседей', () => {
+  it('одинаковые названия в разных родителях допустимы', async () => {
+    const parentA = await mockRepo.createDepartment({ name: 'Родитель-А (тёзки)' })
+    const parentB = await mockRepo.createDepartment({ name: 'Родитель-Б (тёзки)' })
+    const first = await mockRepo.createDepartment({ name: 'Отдел кадров (тёзка)', parentId: parentA.id })
+    const second = await mockRepo.createDepartment({ name: 'Отдел кадров (тёзка)', parentId: parentB.id })
+    expect(first.id).not.toBe(second.id)
+
+    await mockRepo.deleteDepartment(first.id)
+    await mockRepo.deleteDepartment(second.id)
+    await mockRepo.deleteDepartment(parentA.id)
+    await mockRepo.deleteDepartment(parentB.id)
+  })
+
+  it('одноимённый сосед отклоняется как конфликт без учёта регистра', async () => {
+    const parent = await mockRepo.createDepartment({ name: 'Родитель-конфликт' })
+    const child = await mockRepo.createDepartment({ name: 'Отдел охраны (конфликт)', parentId: parent.id })
+    await expect(mockRepo.createDepartment({ name: 'отдел ОХРАНЫ (конфликт)', parentId: parent.id }))
+      .rejects.toMatchObject({ status: 409 })
+
+    await mockRepo.deleteDepartment(child.id)
+    await mockRepo.deleteDepartment(parent.id)
+  })
+
+  it('перенос к одноимённому соседу отклоняется, на свободное место — проходит', async () => {
+    const parentA = await mockRepo.createDepartment({ name: 'Родитель-приёмник (тёзки)' })
+    const parentB = await mockRepo.createDepartment({ name: 'Родитель-источник (тёзки)' })
+    const settled = await mockRepo.createDepartment({ name: 'Отдел кадров (перенос)', parentId: parentA.id })
+    const moving = await mockRepo.createDepartment({ name: 'Отдел кадров (перенос)', parentId: parentB.id })
+
+    await expect(mockRepo.updateDepartment(moving.id, { parentId: parentA.id }))
+      .rejects.toMatchObject({ status: 409 })
+    // переименование в имя соседа тоже отклоняется
+    const neighbour = await mockRepo.createDepartment({ name: 'Сосед (перенос)', parentId: parentA.id })
+    await expect(mockRepo.updateDepartment(neighbour.id, { name: 'Отдел кадров (перенос)' }))
+      .rejects.toMatchObject({ status: 409 })
+    // а на свободное место перенос проходит
+    await expect(mockRepo.updateDepartment(moving.id, { parentId: null })).resolves.toBeTruthy()
+
+    await mockRepo.deleteDepartment(neighbour.id)
+    await mockRepo.deleteDepartment(settled.id)
+    await mockRepo.deleteDepartment(moving.id)
+    await mockRepo.deleteDepartment(parentA.id)
+    await mockRepo.deleteDepartment(parentB.id)
+  })
+})
