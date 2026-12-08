@@ -5,7 +5,7 @@ import inspect
 import os
 
 from flask import current_app, jsonify, request, send_from_directory
-from sqlalchemy import or_
+from sqlalchemy import false, or_
 from sqlalchemy.orm import aliased
 
 from app.auth.security import current_user_id, login_required
@@ -17,6 +17,7 @@ from app.models import (Announcement, AnnouncementRead, CorrespondenceRecord,
                         Department, DepartmentLead, Duty, Employee, PolicyDocument,
                         Position)
 from app.org import rules
+from app.org.departments import AMBIGUOUS, ids_by_names, resolve_by_name
 from app.org.snapshot import get_structure_snapshot
 from app.org.state import bump_structure_version
 from app.portal import portal_bp
@@ -68,11 +69,28 @@ ANNOUNCEMENT_SORT = {
 }
 
 
+def _int_values(value) -> list[int]:
+    """Целые значения параметра запроса: одно число или список через запятую.
+
+    Принимает и строку («1,2»), и уже разобранный список значений. Значения,
+    которые не являются целым числом, игнорируются: параметр фильтра не
+    должен приводить к ошибке из-за опечатки в ссылке.
+    """
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(item).strip() for item in value]
+    else:
+        parts = [part.strip() for part in str(value or "").split(",")]
+    return [int(part) for part in parts if part.isdigit()]
+
+
 def _employee_payload(e: Employee) -> dict:
     return {
         "id": e.id,
         "fullName": e.full_name,
         "department": e.department.name if e.department else None,
+        # идентификатор отдела — основной ключ контура: название отдела
+        # больше не уникально и остаётся обратной совместимостью
+        "departmentId": e.department_id,
         "position": e.position.name if e.position else None,
         "email": e.email,
         "phone": e.phone,
@@ -304,6 +322,8 @@ def list_employees():
     q = normalize_like(request.args.get("q"))
     department = (request.args.get("department") or "").strip()
     departments = [d.strip() for d in (request.args.get("departments") or "").split(",") if d.strip()]
+    department_id = (request.args.get("departmentId") or "").strip()
+    department_ids = [d.strip() for d in (request.args.get("departmentIds") or "").split(",") if d.strip()]
     location = (request.args.get("location") or "").strip()
     work_format = (request.args.get("workFormat") or "").strip()
     manager_id = (request.args.get("managerId") or "").strip()
@@ -321,14 +341,21 @@ def list_employees():
     query = query.outerjoin(Employee.position).outerjoin(Employee.department)
     # руководитель — тот же справочник employees, но с псевдонимом
     query = query.outerjoin(ManagerAlias, Employee.manager_id == ManagerAlias.id)
-    if department:
-        query = query.filter(Department.name == department)
-    if departments:
-        query = query.filter(Department.name.in_(departments))
     if location:
         query = query.filter(Employee.location == location)
     if manager_id.isdigit():
         query = query.filter(Employee.manager_id == int(manager_id))
+    # Отбор по подразделению: сначала идентификаторы, потом названия.
+    # Название сопоставляется без учёта регистра, и одному названию могут
+    # соответствовать несколько отделов (тёзки в разных ветках) — в выборку
+    # попадают все они. Если заданы идентификаторы, названия игнорируются.
+    wanted_ids = _int_values(department_id) + _int_values(department_ids)
+    if wanted_ids:
+        query = query.filter(Employee.department_id.in_(wanted_ids))
+    else:
+        names = ([department] if department else []) + departments
+        if names:
+            query = query.filter(Employee.department_id.in_(ids_by_names(names)))
     if work_format in ("office", "hybrid", "remote"):
         # «Офис…», «Гибрид…», «Удаленный формат…» — префиксы значений режима
         prefix = {"office": "Офис", "hybrid": "Гибрид", "remote": "Удален"}[work_format]
@@ -359,6 +386,7 @@ def employees_directory():
         "id": e.id,
         "fullName": e.full_name,
         "department": e.department.name if e.department else None,
+        "departmentId": e.department_id,
         "position": e.position.name if e.position else None,
         "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None,
         "birthDate": e.birth_date.isoformat() if e.birth_date else None,
@@ -525,6 +553,7 @@ def global_search():
         employees=[{"id": e.id, "fullName": e.full_name,
                     "position": e.position.name if e.position else None,
                     "department": e.department.name if e.department else None,
+                    "departmentId": e.department_id,
                     "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None}
                    for e in employees],
         policies=[{"id": p.id, "title": p.title, "docType": p.doc_type,
@@ -594,22 +623,39 @@ def _apply_employee_fields(e: Employee, data: dict):
     """Заполняет поля из payload.
 
     Возвращает ``None`` или пару ``(текст ошибки, код ответа)``: цикл
-    подчинения — это 409, остальное — 400.
+    подчинения и неоднозначное название отдела — это 409, остальное — 400.
     """
     if "fullName" in data:
         full_name = normalize_text(data.get("fullName"))
         if not full_name or len(full_name) > 160:
             return "ФИО: от 1 до 160 символов", 400
         e.full_name = full_name
-    if "department" in data:
+    if "departmentId" in data:
+        # отдел задаётся идентификатором — это основной способ указать отдел
+        raw = data.get("departmentId")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            # явная пустота — сотрудник остаётся без отдела
+            e.department_id = None
+        else:
+            try:
+                department_id = int(raw)
+            except (TypeError, ValueError):
+                return "Подразделение: некорректный идентификатор", 400
+            if db.session.get(Department, department_id) is None:
+                return "Подразделение не найдено", 400
+            e.department_id = department_id
+    elif "department" in data:
+        # название отдела — обратная совместимость: сопоставляется без учёта
+        # регистра; однозначное название применяется, неоднозначное — ошибка
         dept_name = normalize_text(data.get("department"))
         e.department_id = None
         if dept_name:
-            department = next((d for d in Department.query.all()
-                               if normalize_text(d.name).lower() == dept_name.lower()), None)
-            if department is None:
+            department_id, reason = resolve_by_name(dept_name)
+            if reason == AMBIGUOUS:
+                return ("Название подразделения неоднозначно: укажите departmentId"), 409
+            if reason:
                 return f"Подразделение «{dept_name}» не найдено", 400
-            e.department_id = department.id
+            e.department_id = department_id
     if "position" in data:
         pos_name = normalize_text(data.get("position"))
         e.position_id = None
@@ -882,8 +928,19 @@ def get_policy(policy_id):
 def list_duties():
     query = Duty.query
     department = (request.args.get("department") or "").strip()
+    department_id = (request.args.get("departmentId") or "").strip()
     q = (request.args.get("q") or "").strip()
-    if department:
+    if department_id:
+        # отдел задаётся идентификатором; у обязанности отдел хранится
+        # свободным текстом, поэтому сверяется название подразделения
+        department_row = (db.session.get(Department, int(department_id))
+                          if department_id.isdigit() else None)
+        if department_row is None:
+            # подразделения нет — обязанностей по нему тоже нет
+            query = query.filter(false())
+        else:
+            query = query.filter(Duty.department_name == department_row.name)
+    elif department:
         query = query.filter_by(department_name=department)
     if q:
         query = query.filter(Duty.title.ilike(f"%{q}%"))
@@ -1102,6 +1159,8 @@ def company_structure():
 def directories():
     departments = Department.query.order_by(Department.name).all()
     positions = Position.query.order_by(Position.name).all()
+    # отделы по идентификатору — из них строится путь от корня
+    by_id = {d.id: d for d in departments}
     # Фасеты каталога сотрудников: города и форматы работы с счётчиками
     locations = [loc for (loc,) in (db.session.query(Employee.location)
                                     .filter(Employee.is_active.is_(True),
@@ -1121,7 +1180,10 @@ def directories():
     ]
     return jsonify(
         departments=[{"id": d.id, "name": d.name, "description": d.description,
-                      "parentId": d.parent_id} for d in departments],
+                      "parentId": d.parent_id,
+                      # полный путь от корня: «Служба персонала / Отдел кадров»
+                      "path": rules.department_path(d.id, by_id)}
+                     for d in departments],
         positions=[{"id": p.id, "name": p.name} for p in positions],
         locations=locations,
         workFormats=work_formats,

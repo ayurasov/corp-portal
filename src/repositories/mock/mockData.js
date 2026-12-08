@@ -59,11 +59,28 @@ export const mockStructure = {
   ],
 }
 
+/**
+ * Полный путь подразделения от корня: «Администрация / Служба персонала».
+ * Путь нужен как подпись подразделения (сервер отдаёт его в поле path).
+ */
+export function mockDepartmentPath(departments, department) {
+  const byId = new Map(departments.map((d) => [d.id, d]))
+  const parts = []
+  let current = department
+  while (current) {
+    parts.unshift(current.name)
+    const parentId = current.parentId
+    current = parentId === undefined || parentId === null ? null : byId.get(parentId)
+  }
+  return parts.join(' / ')
+}
+
 export const mockDirectories = {
   // Отделы берём из дерева структуры — чтобы список и дерево совпадали.
   departments: mockStructure.departments.map((d) => ({
     id: d.id, name: d.name, description: d.description, parentId: d.parentId,
     kind: d.kind, sortOrder: d.sortOrder, reportsToNone: d.reportsToNone,
+    path: mockDepartmentPath(mockStructure.departments, d),
   })),
   positions: [
     'Генеральный директор', 'Специалист по кадрам', 'Бухгалтер', 'Юрист',
@@ -72,16 +89,17 @@ export const mockDirectories = {
 }
 
 export const mockEmployees = [
-  ['Александров Пётр Николаевич', 'Администрация', 'Генеральный директор', '100'],
-  ['Каменских Ирина Львовна', 'Служба персонала', 'Специалист по кадрам', '210'],
-  ['Соловьёва Мария Петровна', 'ФинСлужба', 'Бухгалтер', '310'],
-  ['Гурьева Наталья Андреевна', 'ЮрСлужба', 'Юрист', '410'],
-  ['Юрасов Александр В. (демо)', 'AlterSoft (разработка)', 'Руководитель отдела разработки', '710'],
-  ['Лебедев Максим Игоревич', 'AlterSoft (разработка)', 'Разработчик', '711'],
-].map(([fullName, department, position, phoneExt], i) => ({
+  ['Александров Пётр Николаевич', 'Администрация', 1, 'Генеральный директор', '100'],
+  ['Каменских Ирина Львовна', 'Служба персонала', 2, 'Специалист по кадрам', '210'],
+  ['Соловьёва Мария Петровна', 'ФинСлужба', 3, 'Бухгалтер', '310'],
+  ['Гурьева Наталья Андреевна', 'ЮрСлужба', 4, 'Юрист', '410'],
+  ['Юрасов Александр В. (демо)', 'AlterSoft (разработка)', 7, 'Руководитель отдела разработки', '710'],
+  ['Лебедев Максим Игоревич', 'AlterSoft (разработка)', 7, 'Разработчик', '711'],
+].map(([fullName, department, departmentId, position, phoneExt], i) => ({
   id: i + 1,
   fullName,
   department,
+  departmentId,
   position,
   phoneExt,
   email: `${fullName.split()[0].toLowerCase()}@demo.local`,
@@ -112,14 +130,15 @@ export const mockPolicies = [
 }))
 
 export const mockDuties = [
-  ['Разработка и внедрение кадровых процедур', 'Служба персонала', 'Специалист по кадрам', 'ДЕЙСТВУЕТ'],
-  ['Договорная работа', 'ЮрСлужба', 'Юрист', 'ДЕЙСТВУЕТ'],
-  ['Электронный документооборот', 'ФинСлужба', 'Бухгалтер', 'ДЕЙСТВУЕТ'],
-  ['Государственная регистрация', 'ЮрСлужба', 'Юрист', 'НЕ ДЕЙСТВУЕТ'],
-].map(([title, department, responsiblePosition, status], i) => ({
+  ['Разработка и внедрение кадровых процедур', 'Служба персонала', 2, 'Специалист по кадрам', 'ДЕЙСТВУЕТ'],
+  ['Договорная работа', 'ЮрСлужба', 4, 'Юрист', 'ДЕЙСТВУЕТ'],
+  ['Электронный документооборот', 'ФинСлужба', 3, 'Бухгалтер', 'ДЕЙСТВУЕТ'],
+  ['Государственная регистрация', 'ЮрСлужба', 4, 'Юрист', 'НЕ ДЕЙСТВУЕТ'],
+].map(([title, department, departmentId, responsiblePosition, status], i) => ({
   id: i + 1,
   title,
   department,
+  departmentId,
   responsiblePosition,
   status,
   version: 'G2',

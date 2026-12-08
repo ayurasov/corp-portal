@@ -68,14 +68,19 @@ function normalize(text) {
 /**
  * Обязанности сотрудника. Отдельной связи «сотрудник → обязанности» в API нет:
  * реестр обязанностей (/api/duties) хранит отдел и должность ответственного.
- * Поэтому берём обязанности подразделения сотрудника и оставляем те, у которых
+ * Поэтому берём обязанности подразделения сотрудника (по его идентификатору,
+ * а при старом ответе сервера — по названию) и оставляем те, у которых
  * «Ответственный» совпадает с должностью сотрудника. Нет данных — раздел на
  * лист не выводим (ничего не выдумываем).
  */
 async function loadDuties(person) {
-  if (!person.department || !person.position) return []
+  if (!person.position) return []
+  const hasId = person.departmentId != null
+  if (!hasId && !person.department) return []
   try {
-    const data = await repo.duties({ department: person.department, perPage: 100 })
+    const data = hasId
+      ? await repo.duties({ departmentId: person.departmentId, perPage: 100 })
+      : await repo.duties({ department: person.department, perPage: 100 })
     const items = data?.items || []
     const position = normalize(person.position)
     return items.filter((duty) => normalize(duty.responsiblePosition) === position)

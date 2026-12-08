@@ -18,6 +18,7 @@ import { usePortalStore } from '../../stores/portalStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useRegistryTable } from '../../composables/useRegistryTable'
 import { getInitials, getAvatarColor } from '../../utils/avatar'
+import { departmentOptions } from '../../utils/departments'
 
 const toast = useToastStore()
 const portal = usePortalStore()
@@ -82,7 +83,7 @@ function filterParams() {
   return {
     role: roleFilter.value || undefined,
     status: statusFilter.value || undefined,
-    department: departmentFilter.value || undefined,
+    departmentId: departmentFilter.value || undefined,
   }
 }
 
@@ -150,20 +151,18 @@ const summary = computed(() => {
   }
 })
 
-/** Подразделения для фильтра: из facets, из загруженных строк и из справочника. */
-const departmentOptions = computed(() => {
-  const names = new Set(Object.keys(facets.value.departments))
-  for (const u of table.items || []) if (u.department) names.add(u.department)
-  for (const d of portal.directories.departments || []) if (d?.name) names.add(d.name)
-  return [...names].sort((a, b) => a.localeCompare(b, 'ru'))
-})
+/**
+ * Подразделения для фильтра — из справочника портала: значение — идентификатор,
+ * подпись — полный путь подразделения (path) или его название.
+ */
+const departmentOptionsList = computed(() => departmentOptions(portal.directories))
 
 /** Ссылка на CSV-выгрузку списка с теми же фильтрами. */
 const exportUrl = computed(() => repo.usersExportUrl({
   q: q.value || undefined,
   role: roleFilter.value || undefined,
   status: statusFilter.value || undefined,
-  department: departmentFilter.value || undefined,
+  departmentId: departmentFilter.value || undefined,
 }))
 
 /** Свою учётную запись нельзя отключить, удалить или лишить роли администратора. */
@@ -456,7 +455,7 @@ function toggleCap(cap) {
     </select>
     <select v-model="departmentFilter" class="select" aria-label="Фильтр по подразделению">
       <option value="">Все подразделения</option>
-      <option v-for="d in departmentOptions" :key="d" :value="d">{{ d }}</option>
+      <option v-for="d in departmentOptionsList" :key="d.id" :value="d.id">{{ d.label }}</option>
     </select>
     <a
       class="btn export-btn"

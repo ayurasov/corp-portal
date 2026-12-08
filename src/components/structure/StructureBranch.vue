@@ -13,6 +13,7 @@
 import { computed } from 'vue'
 
 import AppIcon from '../common/AppIcon.vue'
+import { departmentNodePayload } from '../../utils/departments'
 
 const props = defineProps({
   node: { type: Object, required: true },
@@ -66,6 +67,14 @@ const leadList = computed(() => {
 
 /** Число вложенных отделов — от него зависит кнопка свёртывания. */
 const childCount = computed(() => (Array.isArray(props.node.children) ? props.node.children.length : 0))
+
+/**
+ * Переход в каталог сотрудников отдела: передаём узел целиком —
+ * идентификатор (по нему строится фильтр) и название (для подсказок).
+ */
+function openDepartment() {
+  emit('open-department', departmentNodePayload(props.node))
+}
 </script>
 
 <template>
@@ -76,8 +85,8 @@ const childCount = computed(() => (Array.isArray(props.node.children) ? props.no
       role="button"
       tabindex="0"
       :style="depth > 0 ? { marginLeft: `${depth * 18}px` } : null"
-      @click="emit('open-department', node.name)"
-      @keydown.enter="emit('open-department', node.name)"
+      @click="openDepartment"
+      @keydown.enter="openDepartment"
     >
       <div class="avatar avatar-sm" :style="{ background: 'var(--color-primary)' }">
         <AppIcon name="building" :size="14" />

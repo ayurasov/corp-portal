@@ -20,7 +20,11 @@
 * ``work_mode`` и ``location`` приходят из другого списка источника
   («Режим работы сотрудников»), поэтому здесь не меняются;
 * отдел и должность записываются в справочники портала: записи, которых в
-  портале нет, создаются — так же, как при импорте;
+  портале нет, создаются — так же, как при импорте; отдел ищется по названию
+  без учёта регистра, и если отделов с таким названием несколько (тёзки в
+  разных ветках структуры), отдел по названию не выбирается: значение отдела
+  не применяется (у сотрудника остаётся прежний отдел), а причина попадает
+  в журнал запуска — так же, как при замыкании цепочки подчинения;
 * пустые значения источника не затирают то, что ввёл человек в портале:
   поля, которого в строке источника нет, в колонку портала не пишется.
   Явно пустое значение (поле есть, содержимое пустое) очищает колонку и
@@ -176,6 +180,47 @@ def _reference_index(model) -> dict:
     return {(item.name or "").lower(): item.id for item in model.query.all()}
 
 
+def _department_index() -> dict:
+    """Справочник отделов портала: {название в нижнем регистре: идентификаторы}.
+
+    Одному названию могут соответствовать несколько отделов — тёзки в разных
+    ветках структуры. Поэтому в справочнике хранится список идентификаторов,
+    а не один: иначе одноимённые отделы схлопывались бы молча.
+    """
+    index: dict[str, list[int]] = {}
+    for item in Department.query.all():
+        index.setdefault((item.name or "").lower(), []).append(item.id)
+    return index
+
+
+def _department_id(index: dict, name: str) -> tuple[int | None, str | None]:
+    """Отдел портала по названию источника.
+
+    Возвращает пару ``(идентификатор, причина пропуска)``:
+
+    * отдела, которого в портале нет, создаётся — так же, как при импорте:
+      иначе отдел сотрудника некуда записать;
+    * отделов с таким названием несколько — выбрать один по названию нельзя,
+      поэтому значение отдела не применяется (у сотрудника остаётся прежний
+      отдел), а причина попадает в журнал запуска синхронизации.
+    """
+    name = normalize_text(name)
+    if not name:
+        return None, None
+    key = name.lower()
+    ids = index.get(key) or []
+    if len(ids) == 1:
+        return ids[0], None
+    if len(ids) > 1:
+        return None, ("Отдел не применён: в портале несколько отделов с "
+                      f"названием «{name}»")
+    record = Department(name=name[:160])
+    db.session.add(record)
+    db.session.flush()
+    index.setdefault(key, []).append(record.id)
+    return record.id, None
+
+
 def _reference_id(model, index: dict, name: str) -> int | None:
     """Идентификатор записи справочника по названию источника.
 
@@ -197,13 +242,19 @@ def _reference_id(model, index: dict, name: str) -> int | None:
     return record.id
 
 
-def _values(rec: dict, refs: dict) -> dict:
-    """Значения сотрудника из строки источника — в терминах колонок портала."""
+def _values(rec: dict, refs: dict) -> tuple[dict, str | None]:
+    """Значения сотрудника из строки источника — в терминах колонок портала.
+
+    Второе значение — причина, по которой значение поля не применено (отдел
+    с неоднозначным названием): поле убирается из значений, а причина
+    попадает в журнал запуска синхронизации.
+    """
     meta = _meta(rec.get("ows_MetaInfo") or "")
     full_name = normalize_text(meta.get(META["full_name"]) or "")
     if not full_name:
         raise RowSkipped("в карточке нет ФИО — это не карточка сотрудника")
     values: dict = {"full_name": full_name[:LENGTHS["full_name"]]}
+    reason: str | None = None
 
     for column, key in (("email", META["email"]), ("phone", META["phone"]),
                         ("telegram", META["telegram"])):
@@ -227,8 +278,9 @@ def _values(rec: dict, refs: dict) -> dict:
     if found:
         name = normalize_text(department)
         if name:
-            values["department_id"] = _reference_id(
-                Department, refs["department"], name)
+            department_id, reason = _department_id(refs["department"], name)
+            if department_id is not None:
+                values["department_id"] = department_id
 
     found, position = _read(rec, *FIELDS["position"])
     if found:
@@ -240,7 +292,7 @@ def _values(rec: dict, refs: dict) -> dict:
             values["position_id"] = _reference_id(
                 Position, refs["position"], name)
 
-    return values
+    return values, reason
 
 
 def _write(record, values: dict) -> None:
@@ -284,8 +336,9 @@ def apply(spec: SourceSpec, rows: list[dict]) -> ApplyResult:
     """
     result = ApplyResult(fetched=len(rows))
     # Справочники портала на запуск: отдел и должность ищутся по названию, а
-    # не в справочнике по каждой карточке.
-    refs = {"department": _reference_index(Department),
+    # не в справочнике по каждой карточке. Отделы — списком идентификаторов:
+    # одноимённые отделы в разных ветках не схлопываются молча.
+    refs = {"department": _department_index(),
             "position": _reference_index(Position)}
     for rec in rows or []:
         source_id = str((rec or {}).get("_id") or "").strip()
@@ -294,7 +347,7 @@ def apply(spec: SourceSpec, rows: list[dict]) -> ApplyResult:
                               summary="Строка источника без идентификатора"))
             continue
         try:
-            values = _values(rec, refs)
+            values, field_reason = _values(rec, refs)
         except RowSkipped as exc:
             result.add(Change(ACTION_SKIPPED, source_id=source_id, entity=ENTITY,
                               summary=f"Строка источника пропущена: {exc}"))
@@ -313,6 +366,10 @@ def apply(spec: SourceSpec, rows: list[dict]) -> ApplyResult:
                 if skip_reason:
                     pending.append(Change(ACTION_SKIPPED, source_id=source_id,
                                           entity=ENTITY, summary=skip_reason))
+                if field_reason:
+                    # значение отдела не применено — причина в журнале запуска
+                    pending.append(Change(ACTION_SKIPPED, source_id=source_id,
+                                          entity=ENTITY, summary=field_reason))
                 if record is None:
                     record = Employee(source_id=source_id, **values)
                     db.session.add(record)

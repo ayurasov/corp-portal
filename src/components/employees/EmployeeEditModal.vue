@@ -8,6 +8,7 @@ import UserMultiSelect from '../common/UserMultiSelect.vue'
 import { repo } from '../../repositories'
 import { usePortalStore } from '../../stores/portalStore'
 import { useToastStore } from '../../stores/toastStore'
+import { departmentOptions, resolveEmployeeDepartmentId } from '../../utils/departments'
 
 const props = defineProps({
   employee: { type: Object, default: null }, // null — создание
@@ -23,16 +24,25 @@ const managerIds = ref([])
 
 function blank() {
   return {
-    fullName: '', department: '', position: '', email: '', phone: '', phoneExt: '',
+    fullName: '', departmentId: null, position: '', email: '', phone: '', phoneExt: '',
     telegram: '', birthDate: '', workMode: '', location: '', isActive: true,
     managerId: null,
   }
 }
 
-watch(() => props.employee, (value) => {
+/**
+ * Подразделение выбирается по идентификатору: в форме лежит departmentId
+ * (число или null). Название подразделения в запрос не отправляем — сервер
+ * сам знает, как подразделение называется.
+ */
+function departmentIdOf(value) {
+  return resolveEmployeeDepartmentId(value, portal.directories)
+}
+
+function fillForm(value) {
   form.value = value
     ? {
-        fullName: value.fullName || '', department: value.department || '',
+        fullName: value.fullName || '', departmentId: departmentIdOf(value),
         position: value.position || '', email: value.email || '',
         phone: value.phone || '', phoneExt: value.phoneExt || '',
         telegram: value.telegram || '',
@@ -41,6 +51,10 @@ watch(() => props.employee, (value) => {
         managerId: value.managerId ?? null,
       }
     : blank()
+}
+
+watch(() => props.employee, (value) => {
+  fillForm(value)
   managerIds.value = value?.managerId ? [String(value.managerId)] : []
   photoFile.value = null
 }, { immediate: true })
@@ -48,7 +62,25 @@ watch(() => props.employee, (value) => {
 // справочник сотрудников — источник для выбора руководителя
 onMounted(async () => {
   if (!portal.employeeDirectory.length) await portal.fetchEmployeeDirectory()
+  // справочник подразделений нужен и для списка выбора, и для подстановки
+  // подразделения сотрудника по названию (старый ответ сервера).
+  if (!portal.directories.departments.length) {
+    await portal.fetchDirectories()
+    if (props.employee) fillForm(props.employee)
+  }
 })
+
+/** Опции выбора подразделения: значение — идентификатор, подпись — путь. */
+const departmentChoices = computed(() =>
+  departmentOptions(portal.directories).map((o) => ({ id: Number(o.id), label: o.label })),
+)
+
+/** Тело запроса: только идентификатор подразделения, без названия. */
+function buildPayload() {
+  const payload = { ...form.value }
+  delete payload.department
+  return payload
+}
 
 function onManagerPick(ids) {
   managerIds.value = ids
@@ -61,7 +93,7 @@ async function save() {
   saving.value = true
   try {
     if (props.employee) {
-      await repo.updateEmployee(props.employee.id, form.value)
+      await repo.updateEmployee(props.employee.id, buildPayload())
       if (photoFile.value) {
         const { http } = await import('../../repositories/http/apiClient')
         const fd = new FormData()
@@ -69,7 +101,7 @@ async function save() {
         await http.postForm(`/employees/${props.employee.id}/photo`, fd)
       }
     } else {
-      const created = await repo.createEmployee(form.value)
+      const created = await repo.createEmployee(buildPayload())
       if (photoFile.value) {
         const { http } = await import('../../repositories/http/apiClient')
         const fd = new FormData()
@@ -98,7 +130,10 @@ async function save() {
         </div>
         <div class="field">
           <label for="e-dept">Подразделение</label>
-          <input id="e-dept" v-model="form.department" class="input" list="e-depts" maxlength="160">
+          <select id="e-dept" v-model="form.departmentId" class="input">
+            <option :value="null">— не выбрано —</option>
+            <option v-for="d in departmentChoices" :key="d.id" :value="d.id">{{ d.label }}</option>
+          </select>
         </div>
         <div class="field">
           <label for="e-pos">Должность</label>

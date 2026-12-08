@@ -15,7 +15,8 @@ from flask import current_app, jsonify, request, session
 from sqlalchemy import func, or_
 
 from app.extensions import db
-from app.models import Department, Employee, Position, User
+from app.models import Employee, Position, User
+from app.org.departments import ids_by_names
 from app.services import audit, history_service
 from app.services.permission_service import (
     CAPABILITIES,
@@ -88,11 +89,19 @@ def _department_ids(value: str) -> list[int]:
         return []
     if text.isdigit():
         return [int(text)]
-    return [d.id for d in Department.query.filter(Department.name.ilike(text)).all()]
+    # название сопоставляется без учёта регистра, и отделов с таким названием
+    # может быть несколько (тёзки в разных ветках) — берутся все они
+    return ids_by_names([text])
+
+
+def _department_id(value: str) -> int | None:
+    """Идентификатор подразделения из запроса — целое число или ``None``."""
+    text = (value or "").strip()
+    return int(text) if text.isdigit() else None
 
 
 def _apply_filters(query, *, q=None, role=None, status=None, department=None,
-                   skip_role=False, skip_status=False):
+                   department_id=None, skip_role=False, skip_status=False):
     """Фильтры выборки пользователей (общие для списка, выгрузки и счётчиков)."""
     if q:
         like = f"%{q}%"
@@ -104,8 +113,14 @@ def _apply_filters(query, *, q=None, role=None, status=None, department=None,
             User.email.ilike(like),
             User.employee_id.in_(by_position),
         ))
-    if department:
+    # отбор по подразделению: идентификатор важнее названия
+    if department_id is not None:
+        dept_ids = [department_id]
+    elif department:
         dept_ids = _department_ids(department)
+    else:
+        dept_ids = None
+    if dept_ids is not None:
         by_department = db.session.query(Employee.id).filter(
             Employee.department_id.in_(dept_ids))
         query = query.filter(User.employee_id.in_(by_department))
@@ -116,18 +131,21 @@ def _apply_filters(query, *, q=None, role=None, status=None, department=None,
     return query
 
 
-def _facets(*, q=None, role=None, status=None, department=None) -> dict:
+def _facets(*, q=None, role=None, status=None, department=None,
+            department_id=None) -> dict:
     """Счётчики по ролям и статусам — для панелей быстрых фильтров.
 
     Счётчик ролей считается без учёта самого фильтра роли (и наоборот) —
     как в панелях быстрых фильтров: иначе выбор роли обнулял бы счётчики.
     """
     by_role = _apply_filters(User.query, q=q, role=role, status=status,
-                             department=department, skip_role=True)
+                             department=department, department_id=department_id,
+                             skip_role=True)
     roles = {value: count for value, count in
              by_role.with_entities(User.role, func.count()).group_by(User.role).all()}
     by_status = _apply_filters(User.query, q=q, role=role, status=status,
-                               department=department, skip_status=True)
+                               department=department, department_id=department_id,
+                               skip_status=True)
     statuses = {("active" if value else "inactive"): count for value, count in
                 by_status.with_entities(User.is_active, func.count())
                 .group_by(User.is_active).all()}
@@ -207,6 +225,7 @@ def list_users():
     role = (request.args.get("role") or "").strip()
     status = (request.args.get("status") or "").strip()
     department = (request.args.get("department") or "").strip()
+    department_id = _department_id(request.args.get("departmentId"))
     if role and role not in ROLES:
         return jsonify(error="invalid_request",
                        message="Роль: admin, manager или user"), 400
@@ -215,7 +234,7 @@ def list_users():
                        message="Статус: active или inactive"), 400
 
     query = _apply_filters(User.query, q=q, role=role or None, status=status or None,
-                           department=department or None)
+                           department=department or None, department_id=department_id)
     order, _sort_key, _sort_dir = parse_sort(
         request.args,
         {"login": User.login, "name": User.display_name, "role": User.role,
@@ -226,7 +245,7 @@ def list_users():
     per_page = parse_per_page(request.args.get("perPage"))
     items, meta = apply_page(query, page=page, per_page=per_page)
     facets = _facets(q=q, role=role or None, status=status or None,
-                     department=department or None)
+                     department=department or None, department_id=department_id)
     return jsonify(items=[_payload(u) for u in items],
                    capabilities=list(CAPABILITIES),
                    capabilityLabels=CAPABILITY_LABELS,
@@ -422,8 +441,9 @@ def export_users():
     role = (request.args.get("role") or "").strip()
     status = (request.args.get("status") or "").strip()
     department = (request.args.get("department") or "").strip()
+    department_id = _department_id(request.args.get("departmentId"))
     query = _apply_filters(User.query, q=q, role=role or None, status=status or None,
-                           department=department or None)
+                           department=department or None, department_id=department_id)
     rows = []
     for u in query.order_by(User.login.asc(), User.id.asc()).all():
         employee = u.employee

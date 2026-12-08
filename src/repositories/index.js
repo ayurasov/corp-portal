@@ -7,7 +7,7 @@
 import { http, refreshCsrfToken } from './http/apiClient'
 import { buildApiUrl, resolveApiBaseUrl } from '../config/apiBaseUrl'
 import {
-  mockAnnouncements, mockCounterparties, mockDirectories, mockDocuments, mockDuties, mockEmployees,
+  mockAnnouncements, mockCounterparties, mockDepartmentPath, mockDirectories, mockDocuments, mockDuties, mockEmployees,
   mockInfrastructure, mockMedia, mockPolicies, mockSoftware, mockStands, mockStructure, mockUser,
 } from './mock/mockData'
 import {
@@ -180,6 +180,12 @@ function facetMock(items, key) {
   return [...counts.entries()]
     .map(([value, count]) => ({ value, count }))
     .sort((a, b) => b.count - a.count || String(a.value).localeCompare(String(b.value), 'ru'))
+}
+
+/** Список значений из параметра запроса: «1,2» или «1» → ['1', '2']. */
+function splitMockList(value) {
+  if (value === undefined || value === null || value === '') return []
+  return String(value).split(',').map((part) => part.trim()).filter(Boolean)
 }
 
 const mockRepo = {
@@ -382,10 +388,18 @@ const mockRepo = {
       events: [],
     }
   },
+  /**
+   * Сотрудники: фильтр по подразделению понимает идентификатор
+   * (departmentId — одно значение, departmentIds — список через запятую)
+   * и название (department, departments — как раньше).
+   */
   async employees(params = {}) {
     await delay()
     let items = mockEmployees
-    if (params.department) items = items.filter((e) => e.department === params.department)
+    const ids = splitMockList(params.departmentIds ?? params.departmentId)
+    if (ids.length) items = items.filter((e) => ids.includes(String(e.departmentId)))
+    const names = splitMockList(params.departments ?? params.department)
+    if (names.length) items = items.filter((e) => names.includes(e.department))
     if (params.q) {
       const q = params.q.toLowerCase()
       items = items.filter((e) => e.fullName.toLowerCase().includes(q))
@@ -431,10 +445,17 @@ const mockRepo = {
       .sort((a, b) => b.count - a.count)
     return { actionStatus: toList(statuses), docType: toList(types) }
   },
+  /**
+   * Обязанности: фильтр по подразделению понимает идентификатор
+   * (departmentId) и название (department — как раньше).
+   */
   async duties(params = {}) {
     await delay()
     let items = mockDuties
-    if (params.department) items = items.filter((d) => d.department === params.department)
+    const ids = splitMockList(params.departmentIds ?? params.departmentId)
+    if (ids.length) items = items.filter((d) => ids.includes(String(d.departmentId)))
+    const names = splitMockList(params.departments ?? params.department)
+    if (names.length) items = items.filter((d) => names.includes(d.department))
     if (params.q) {
       const q = params.q.toLowerCase()
       items = items.filter((d) => d.title.toLowerCase().includes(q))
@@ -613,6 +634,7 @@ const mockRepo = {
       departments: mockStructureState.departments.map((d) => ({
         id: d.id, name: d.name, description: d.description, parentId: d.parentId ?? null,
         kind: d.kind, sortOrder: d.sortOrder, reportsToNone: !!d.reportsToNone,
+        path: mockDepartmentPath(mockStructureState.departments, d),
       })),
     }
   },
@@ -934,3 +956,5 @@ const httpRepo = {
 
 export const repo = MODE === 'mock' ? mockRepo : httpRepo
 export const API_MODE = MODE
+// mock-репозиторий доступен и вне mock-режима — чтобы его проверять тестами
+export { mockRepo }

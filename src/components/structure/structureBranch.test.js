@@ -3,6 +3,7 @@ import { renderToString } from 'vue/server-renderer'
 import { describe, expect, it } from 'vitest'
 
 import StructureBranch from './StructureBranch.vue'
+import { departmentNodePayload } from '../../utils/departments'
 
 /**
  * Рендер ветки дерева структуры на сервере (в проекте нет @vue/test-utils
@@ -110,5 +111,16 @@ describe('ветка дерева структуры', () => {
     })
     expect(html).toContain('Свернуть')
     expect(html).toContain('aria-expanded="true"')
+  })
+
+  it('событие open-department передаёт узел: идентификатор и название', () => {
+    // Клик по узлу в каталог уводит по идентификатору подразделения,
+    // поэтому событие несёт объект узла, а не одно название.
+    expect(departmentNodePayload(FULL_NODE)).toEqual({ id: 11, name: 'Аппарат президента' })
+  })
+
+  it('вложенный узел тоже передаётся со своим идентификатором', () => {
+    const child = { id: 13, name: 'Отдел кадров' }
+    expect(departmentNodePayload(child)).toEqual({ id: 13, name: 'Отдел кадров' })
   })
 })

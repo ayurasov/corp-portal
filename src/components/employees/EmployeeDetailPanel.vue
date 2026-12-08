@@ -50,6 +50,17 @@ const birthdayLabel = computed(() => {
   return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
 })
 
+/**
+ * Ссылка «Коллеги отдела»: фильтр каталога — по идентификатору подразделения.
+ * Если сервер отдал старый ответ (без departmentId), остаётся ссылка по названию.
+ */
+const colleaguesLink = computed(() => {
+  if (employee.value?.departmentId != null) {
+    return { name: 'employees', query: { departmentId: employee.value.departmentId } }
+  }
+  return { name: 'employees', query: { department: employee.value?.department } }
+})
+
 async function copy(value, label) {
   try {
     await navigator.clipboard.writeText(value)
@@ -180,7 +191,7 @@ function openPrintForm() {
       </button>
       <RouterLink
         v-if="employee?.department"
-        :to="{ name: 'employees', query: { department: employee.department } }"
+        :to="colleaguesLink"
         class="btn"
         style="text-decoration: none"
         @click="ui.closeEmployee()"

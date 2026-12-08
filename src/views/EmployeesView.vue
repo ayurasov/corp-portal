@@ -23,6 +23,7 @@ import { usePortalStore } from '../stores/portalStore'
 import { usePreferencesStore } from '../stores/preferencesStore'
 import { useToastStore } from '../stores/toastStore'
 import { useUiStore } from '../stores/uiStore'
+import { departmentOptions as buildDepartmentOptions, resolveDepartmentIds } from '../utils/departments'
 
 const portal = usePortalStore()
 const ui = useUiStore()
@@ -38,6 +39,7 @@ const deleteTarget = ref(null)
 const showHidden = ref(false)
 
 const q = ref('')
+/** Выбранные подразделения — идентификаторы (строкой), как их отдаёт сервер. */
 const departments = ref([])
 const location = ref('')
 const workFormat = ref('')
@@ -88,9 +90,11 @@ const colVisible = (key) => visibleColumns.value.some((c) => c.key === key)
 
 const FORMAT_LABELS = { office: 'Офис', hybrid: 'Гибрид', remote: 'Удалённо', unknown: 'Не указан' }
 
-const departmentOptions = computed(() =>
-  portal.directories.departments.map((d) => ({ id: d.name, label: d.name })),
-)
+/**
+ * Опции фильтра по подразделениям: значение — идентификатор отдела,
+ * подпись — полный путь подразделения (path) или его название.
+ */
+const departmentOptions = computed(() => buildDepartmentOptions(portal.directories))
 
 /** Руководители — те, у кого есть подчинённые. */
 const managerOptions = computed(() =>
@@ -108,7 +112,7 @@ const table = useRegistryTable({
   sortKey: 'fullName',
   buildParams: (state) => ({
     q: q.value.trim() || undefined,
-    departments: departments.value.length ? departments.value.join(',') : undefined,
+    departmentIds: departments.value.length ? departments.value.join(',') : undefined,
     location: location.value || undefined,
     workFormat: workFormat.value || undefined,
     managerId: managerId.value || undefined,
@@ -117,16 +121,28 @@ const table = useRegistryTable({
   }),
 })
 
-// глубокая ссылка ?department=из карточки сотрудника, ?manager=из структуры
+/**
+ * Фильтр по подразделениям из ссылки: ?departmentId= — по идентификатору,
+ * старая ссылка ?department=<название> — по названию из справочника.
+ */
+function applyQueryDepartments() {
+  departments.value = resolveDepartmentIds(route.query, portal.directories)
+}
+
+// глубокая ссылка ?departmentId=из структуры, старая ?department= по названию
 onMounted(async () => {
   await portal.fetchDirectories()
   if (!portal.employeeDirectory.length) await portal.fetchEmployeeDirectory()
-  if (route.query.department) departments.value = [String(route.query.department)]
+  applyQueryDepartments()
   if (route.query.manager) managerId.value = String(route.query.manager)
   await table.reload()
 })
-watch(() => route.query.department, (v) => {
-  if (v) departments.value = [String(v)]
+watch(() => route.query.departmentId, () => {
+  applyQueryDepartments()
+  table.reload()
+})
+watch(() => route.query.department, () => {
+  applyQueryDepartments()
   table.reload()
 })
 watch(() => route.query.manager, (v) => {
@@ -384,9 +400,6 @@ const formatTag = (value) => {
     @cancel="deleteTarget = null"
   />
 
-  <datalist id="e-depts">
-    <option v-for="d in portal.directories.departments" :key="d.id" :value="d.name" />
-  </datalist>
   <datalist id="e-poss">
     <option v-for="p in portal.directories.positions" :key="p.id" :value="p.name" />
   </datalist>

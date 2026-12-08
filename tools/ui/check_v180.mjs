@@ -1,5 +1,7 @@
-// Проверка возможностей v1.8.0 (порция 1): модель подразделений, назначения
-// руководителей, правила циклов и глубины, снимок структуры, счётчики, аудит.
+// Проверка возможностей v1.8.0: порция 1 (модель подразделений, назначения
+// руководителей, правила циклов и глубины, снимок структуры, счётчики, аудит)
+// и порция 2а (сквозной переход на department_id: фильтры, справочник с путём,
+// обязанности, пользователи, переходы в интерфейсе).
 // Запуск: tools/ui/run_limited.sh node tools/ui/check_v180.mjs
 //
 // Скрипт обращается к стенду по HTTP и убирает за собой: тестовый отдел
@@ -247,6 +249,103 @@ if (pair) {
     : fail(`правила: цикл в подчинении вернул ${cycle.status} — ${JSON.stringify(cycle.data)?.slice(0, 160)}`)
 } else {
   fail('правила: не нашли сотрудника с руководителем для проверки цикла')
+}
+
+// --- Порция 2а: сквозной переход на department_id ---
+const dirs = await api(page, '/directories')
+const departments = dirs.data?.departments || []
+const deptById = new Map(departments.map((d) => [d.id, d]))
+if (dirs.status !== 200 || !departments.length) {
+  fail(`справочник: неожиданный ответ ${dirs.status}`)
+} else {
+  departments.every((d) => typeof d.path === 'string' && d.path.length > 0)
+    ? ok(`справочник: у всех ${departments.length} подразделений есть path`)
+    : fail('справочник: у подразделения нет path')
+  const nested = departments.find((d) => d.parentId)
+  const parentName = nested ? deptById.get(nested.parentId)?.name : null
+  if (nested && parentName && nested.path.includes(parentName)) {
+    ok(`справочник: путь вложенного подразделения включает родителя («${nested.path}»)`)
+  } else {
+    fail(`справочник: путь вложенного подразделения не содержит родителя — ${JSON.stringify(nested)?.slice(0, 200)}`)
+  }
+}
+
+// подразделение со штатом — на нём проверяем фильтры по идентификатору
+const staffed = flatten(structure.data?.items).map((x) => x.node).find((n) => n.directCount > 0)
+if (!staffed) {
+  fail('каталог: не нашли подразделение со штатом для проверки фильтров')
+} else {
+  const lower = staffed.name.toLowerCase()
+  const single = await api(page, `/employees?departmentId=${staffed.id}&perPage=200`)
+  const items = single.data?.items || []
+  const foreign = items.filter((e) => e.departmentId !== staffed.id).length
+  single.status === 200 && items.length > 0 && foreign === 0
+    ? ok(`каталог: departmentId отдаёт только сотрудников отдела (${items.length})`)
+    : fail(`каталог: departmentId — ${single.status}, записей ${items.length}, чужих ${foreign}`)
+
+  items.every((e) => e.departmentId === staffed.id || e.departmentId === null)
+    ? ok('каталог: в карточке сотрудника есть departmentId')
+    : fail('каталог: в карточке сотрудника нет departmentId')
+
+  const multi = await api(page, `/employees?departmentIds=${staffed.id}&perPage=200`)
+  ;(multi.data?.items || []).length === items.length
+    ? ok('каталог: departmentIds из одного отдела совпадает с departmentId')
+    : fail(`каталог: departmentIds — записей ${(multi.data?.items || []).length} вместо ${items.length}`)
+
+  const byName = await api(page, `/employees?department=${encodeURIComponent(staffed.name)}&perPage=200`)
+  const nameItems = byName.data?.items || []
+  byName.status === 200 && nameItems.length === items.length
+    && nameItems.every((e) => (e.department || '').toLowerCase() === lower)
+    ? ok('каталог: фильтр по названию работает по-прежнему')
+    : fail(`каталог: фильтр по названию — ${byName.status}, записей ${nameItems.length} вместо ${items.length}`)
+
+  const duties = await api(page, `/duties?departmentId=${staffed.id}&perPage=100`)
+  const dutyItems = duties.data?.items || []
+  duties.status === 200 && dutyItems.every((d) => (d.department || '').toLowerCase() === lower)
+    ? ok(`обязанности: departmentId отдаёт обязанности отдела (${dutyItems.length})`)
+    : fail(`обязанности: departmentId — ${duties.status}, записей ${dutyItems.length}`)
+
+  const users = await api(page, `/users?departmentId=${staffed.id}&perPage=200`)
+  const userItems = users.data?.items || []
+  users.status === 200 && userItems.every((u) => !u.department || u.department.toLowerCase() === lower)
+    ? ok(`пользователи: departmentId отдаёт учётные записи отдела (${userItems.length})`)
+    : fail(`пользователи: departmentId — ${users.status}, записей ${userItems.length}`)
+
+  // --- Интерфейс: переход из дерева по идентификатору ---
+  await page.goto(`${BASE}/structure`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('.structure-row', { timeout: 15000 })
+  await page.locator('.structure-row .structure-title').first().click()
+  await page.waitForFunction(() => location.pathname === '/employees', null, { timeout: 15000 })
+  page.url().includes('departmentId=')
+    ? ok('интерфейс: клик по узлу структуры ведёт в каталог с departmentId')
+    : fail(`интерфейс: адрес перехода — ${page.url()}`)
+
+  // старая глубокая ссылка по названию должна продолжать работать
+  await page.goto(`${BASE}/employees?department=${encodeURIComponent(staffed.name)}`, { waitUntil: 'networkidle' })
+  await page.waitForSelector('.view-subtitle', { timeout: 15000 })
+  const subtitle = (await page.locator('.view-subtitle').first().innerText()) || ''
+  const shown = Number((subtitle.match(/(\d+)\s*чел/) || [])[1])
+  shown === items.length
+    ? ok(`интерфейс: старая ссылка ?department= по-прежнему фильтрует (${shown} чел.)`)
+    : fail(`интерфейс: старая ссылка показала ${shown} чел. вместо ${items.length}`)
+}
+
+// --- Интерфейс: выбор подразделения в карточке сотрудника — по идентификатору ---
+await page.goto(`${BASE}/employees`, { waitUntil: 'networkidle' })
+await page.waitForSelector('.view-header', { timeout: 15000 })
+const addButton = page.locator('.view-header button:has-text("Добавить")')
+if (await addButton.count()) {
+  await addButton.first().click()
+  const select = page.locator('.field:has(label:text-is("Подразделение")) select')
+  await select.first().waitFor({ timeout: 10000 }).catch(() => null)
+  const optionCount = await select.count() ? await select.first().locator('option').count() : 0
+  const firstLabel = optionCount > 1 ? await select.first().locator('option').nth(1).innerText() : ''
+  optionCount > 1 && firstLabel.trim().length > 0
+    ? ok(`интерфейс: в карточке сотрудника отдел выбирается из списка (${optionCount - 1} вариантов)`)
+    : fail(`интерфейс: в карточке сотрудника нет выбора отдела — вариантов ${optionCount}`)
+  await page.keyboard.press('Escape').catch(() => null)
+} else {
+  fail('интерфейс: не нашли кнопку «Добавить» в каталоге сотрудников')
 }
 
 if (errors.length) {

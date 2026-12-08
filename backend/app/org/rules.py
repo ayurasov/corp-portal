@@ -147,6 +147,35 @@ def has_reporting_cycle(employee_id, new_manager_id, manager_by_employee) -> boo
     return False
 
 
+# --- путь от корня -------------------------------------------------------
+
+# Разделитель уровней пути: «Служба персонала / Отдел кадров».
+PATH_SEPARATOR = " / "
+
+
+def department_path(department_id, departments_by_id) -> str:
+    """Полный путь от корня: названия уровней через ``" / "``.
+
+    Путь строится по цепочке ``parent_id`` — от отдела к корню, поэтому
+    названия разворачиваются в конце. Битая цепочка (цикл) не должна
+    зацикливать сборку: повторённый отдел обрывает путь.
+    """
+    names: list[str] = []
+    visited: set = set()
+    current = department_id
+    while current is not None and current not in visited:
+        visited.add(current)
+        department = departments_by_id.get(current)
+        if department is None:
+            break
+        name = _value(department, "name") or ""
+        if name:
+            names.append(str(name))
+        current = _value(department, "parent_id")
+    names.reverse()
+    return PATH_SEPARATOR.join(names)
+
+
 # --- глубина -------------------------------------------------------------
 
 def subtree_depth(department_id, parent_by_id) -> int:

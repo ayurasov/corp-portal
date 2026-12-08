@@ -200,7 +200,8 @@ def v1_org_structure():
     departments = Department.query.order_by(Department.name).all()
     positions = Position.query.order_by(Position.name).all()
     return jsonify(
-        departments=[{"id": d.id, "name": d.name} for d in departments],
+        departments=[{"id": d.id, "name": d.name, "parentId": d.parent_id}
+                    for d in departments],
         positions=[{"id": p.id, "name": p.name} for p in positions],
     )
 
