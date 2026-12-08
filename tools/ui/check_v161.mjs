@@ -26,10 +26,19 @@ async function login(page, user = 'admin', password = 'admin123') {
 
 /** Запрос к API из страницы (сессия в cookie). */
 const api = (page, path, options = {}) => page.evaluate(async ({ path, options }) => {
+  const method = options.method || 'GET'
+  const headers = {}
+  if (options.body) headers['Content-Type'] = 'application/json'
+  // С v1.7.1 сервер проверяет CSRF: перед изменяющим запросом берём токен.
+  if (method !== 'GET') {
+    const tokenRes = await fetch('/api/auth/csrf', { credentials: 'include' })
+    const tokenData = await tokenRes.json().catch(() => null)
+    if (tokenData?.csrfToken) headers['X-CSRF-Token'] = tokenData.csrfToken
+  }
   const res = await fetch(`/api${path}`, {
     credentials: 'include',
-    headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
-    method: options.method || 'GET',
+    headers,
+    method,
     body: options.body ? JSON.stringify(options.body) : undefined,
   })
   const text = await res.text()
@@ -44,7 +53,15 @@ const upload = (page, { fileName, content, title, category }) => page.evaluate(a
   form.append('file', new Blob([content], { type: 'text/plain' }), fileName)
   form.append('title', title)
   if (category) form.append('category', category)
-  const res = await fetch('/api/documents', { method: 'POST', credentials: 'include', body: form })
+  // С v1.7.1 сервер проверяет CSRF: токен берём перед загрузкой.
+  const tokenRes = await fetch('/api/auth/csrf', { credentials: 'include' })
+  const tokenData = await tokenRes.json().catch(() => null)
+  const res = await fetch('/api/documents', {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+    headers: tokenData?.csrfToken ? { 'X-CSRF-Token': tokenData.csrfToken } : {},
+  })
   const text = await res.text()
   let data = null
   try { data = JSON.parse(text) } catch { data = text }

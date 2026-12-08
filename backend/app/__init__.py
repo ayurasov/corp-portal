@@ -6,7 +6,7 @@ AUTO_MIGRATE). Фабрика таблицы не создаёт; для тес�
 
 import os
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 
 from app.config import Config
 
@@ -29,6 +29,7 @@ def create_app(config_object=Config) -> Flask:
     limiter.init_app(app)
 
     _register_blueprints(app)
+    _register_open_api_guards(app)
     _register_error_handlers(app)
 
     # Тесты и dev без Alembic: создаём схему и сидируем явно.
@@ -55,7 +56,7 @@ def _register_blueprints(app: Flask) -> None:
     from app.correspondence import correspondence_bp
     from app.documents import documents_bp
     from app.history import history_bp
-    from app.integrations import integrations_bp
+    from app.integrations import integrations_bp, integrations_v1_bp
     from app.notifications import notifications_bp
     from app.portal import portal_bp
     from app.preferences import preferences_bp
@@ -71,6 +72,7 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(settings_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(integrations_bp)
+    app.register_blueprint(integrations_v1_bp)
     app.register_blueprint(correspondence_bp)
     app.register_blueprint(calendar_bp)
     app.register_blueprint(notifications_bp)
@@ -79,6 +81,25 @@ def _register_blueprints(app: Flask) -> None:
     app.register_blueprint(history_bp)
     app.register_blueprint(registries_bp)
     app.register_blueprint(sync_bp)
+
+
+def _register_open_api_guards(app: Flask) -> None:
+    """Открытый API v1: без CSRF и без кэширования (v1.7.1).
+
+    CSRF не применяется — запросы идут по Bearer-ключу, сессии у них нет.
+    Ответы не кэшируются: состав организации и отпуска меняются, а ключ мог
+    быть отозван, и прокси не должен отдавать вчерашний ответ по старому ключу.
+    """
+    from app.extensions import csrf
+    from app.integrations import integrations_v1_bp
+
+    csrf.exempt(integrations_v1_bp)
+
+    @app.after_request
+    def no_store_for_open_api(response):
+        if request.path.startswith("/api/integrations/v1/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
 
 def _register_error_handlers(app: Flask) -> None:

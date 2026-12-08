@@ -4,7 +4,7 @@
  *   VITE_API_MODE=http (по умолчанию) — Flask backend.
  */
 
-import { http, setCsrfToken } from './http/apiClient'
+import { http, refreshCsrfToken } from './http/apiClient'
 import { buildApiUrl, resolveApiBaseUrl } from '../config/apiBaseUrl'
 import {
   mockAnnouncements, mockCounterparties, mockDirectories, mockDocuments, mockDuties, mockEmployees,
@@ -17,13 +17,12 @@ import {
 
 const MODE = import.meta.env.VITE_API_MODE || 'http'
 
-/** Обновить CSRF-токен после входа (передаётся в X-CSRF-Token). */
+/** Обновить CSRF-токен (передаётся в X-CSRF-Token изменяющих запросов). */
 async function refreshCsrf() {
   try {
-    const data = await http.get('/auth/csrf')
-    if (data?.csrfToken) setCsrfToken(data.csrfToken)
+    await refreshCsrfToken()
   } catch {
-    /* не критично для GET-запросов */
+    /* не критично: клиент повторит запрос сам, если сервер ответит csrf_error */
   }
 }
 
@@ -581,7 +580,7 @@ const mockRepo = {
     await delay()
     return {
       status: 'ok',
-      version: '1.7.0',
+      version: '1.7.1',
       checks: [
         { name: 'database', ok: true, detail: 'База данных отвечает' },
         { name: 'database_response_time', ok: true, detail: '0 мс (порог 1000 мс)' },
@@ -602,7 +601,10 @@ const mockRepo = {
 
 const httpRepo = {
   login: async (login, password) => {
+    // Токен нужен до POST: сервер проверяет CSRF и на входе (v1.7.1).
+    await refreshCsrf()
     const data = await http.post('/auth/login', { login, password })
+    // Вход очищает сессию вместе с токеном — берём новый.
     await refreshCsrf()
     return data
   },
@@ -625,7 +627,11 @@ const httpRepo = {
   structure: () => http.get('/structure'),
   releases: () => http.get('/releases'),
   setupStatus: () => http.get('/setup/status'),
-  runSetup: (payload) => http.post('/setup/wizard', payload),
+  runSetup: async (payload) => {
+    // Мастер первого запуска — тоже изменяющий запрос: токен берём заранее.
+    await refreshCsrf()
+    return http.post('/setup/wizard', payload)
+  },
   policies: (params) => http.get('/policies', params),
   policyFacets: () => http.get('/policies/facets'),
   policy: (id) => http.get(`/policies/${id}`),

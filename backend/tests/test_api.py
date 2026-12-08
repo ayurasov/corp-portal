@@ -198,9 +198,11 @@ def test_integration_keys_and_v1_api(client):
     res = client.get("/api/integrations/v1/announcements", headers=headers)
     assert res.status_code == 403
 
-    # отзыв ключа блокирует доступ
+    # отзыв ключа блокирует доступ: отдельный код key_revoked (v1.7.1)
     assert client.post(f"/api/integrations/keys/{key_id}/revoke").status_code == 204
-    assert client.get("/api/integrations/v1/ping", headers=headers).status_code == 401
+    res = client.get("/api/integrations/v1/ping", headers=headers)
+    assert res.status_code == 403
+    assert res.get_json()["error"] == "key_revoked"
 
 
 def test_products_registry(client):

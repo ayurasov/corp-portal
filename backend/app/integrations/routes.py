@@ -1,18 +1,26 @@
 """Интеграции продуктовой линейки.
 
-Административная часть (ключи, продукты) — сессия + полномочия.
-Открытый API v1 — Bearer-ключи без сессии/CSRF (шаблон v1_routes todo-planner):
-для todo-planner, vacation-planner, «Пульса», дашбордов.
+Административная часть (ключи, продукты) — сессия + полномочия + CSRF.
+Открытый API v1 — Bearer-ключи без сессии и без CSRF (шаблон v1_routes
+todo-planner): для todo-planner, vacation-planner, «Пульса», дашбордов.
+С v1.7.1 маршруты /v1/* лежат в отдельном блюпринте integrations_v1_bp:
+он явно освобождён от CSRF и отдаёт общий лимит частоты по ключу.
 """
 
 from flask import jsonify, request
 
 from app.extensions import db, limiter
-from app.integrations import integrations_bp
+from app.integrations import integrations_bp, integrations_v1_bp
 from app.models import Announcement, Department, Employee, IntegrationKey, Position, ProductLink
 from app.services import integration_keys
-from app.services.integration_keys import INTEGRATION_RATE_LIMIT, SCOPES, issue_key, require_scope
+from app.services.integration_keys import (INTEGRATION_RATE_LIMIT, SCOPES, issue_key,
+                                           rate_limit_key, require_scope)
 from app.services.permission_service import require_capability
+
+# Общий лимит на все маршруты открытого API: бюджет считается по ключу
+# и не зависит от того, на какой адрес пришёл запрос (v1.7.1).
+v1_rate_limit = limiter.shared_limit(
+    INTEGRATION_RATE_LIMIT, scope="integration", key_func=rate_limit_key)
 
 
 def _key_payload(k: IntegrationKey) -> dict:
@@ -176,8 +184,8 @@ def delete_product(product_id):
 
 # --- Открытый API v1 для продуктов линейки (Bearer, без сессии/CSRF) ---
 
-@integrations_bp.route("/v1/ping", methods=["GET"])
-@limiter.limit(INTEGRATION_RATE_LIMIT)
+@integrations_v1_bp.route("/ping", methods=["GET"])
+@v1_rate_limit
 def v1_ping():
     key, error = integration_keys.authenticate_key()
     if error is not None:
@@ -185,8 +193,8 @@ def v1_ping():
     return jsonify(pong=True, app=key.app, scopes=key.scopes)
 
 
-@integrations_bp.route("/v1/org-structure", methods=["GET"])
-@limiter.limit(INTEGRATION_RATE_LIMIT)
+@integrations_v1_bp.route("/org-structure", methods=["GET"])
+@v1_rate_limit
 @require_scope("org.read")
 def v1_org_structure():
     departments = Department.query.order_by(Department.name).all()
@@ -197,8 +205,8 @@ def v1_org_structure():
     )
 
 
-@integrations_bp.route("/v1/employees", methods=["GET"])
-@limiter.limit(INTEGRATION_RATE_LIMIT)
+@integrations_v1_bp.route("/employees", methods=["GET"])
+@v1_rate_limit
 @require_scope("org.read")
 def v1_employees():
     """Состав организации для продуктов линейки. ПДн (даты рождения, телефоны,
@@ -213,8 +221,8 @@ def v1_employees():
     ])
 
 
-@integrations_bp.route("/v1/announcements", methods=["GET"])
-@limiter.limit(INTEGRATION_RATE_LIMIT)
+@integrations_v1_bp.route("/announcements", methods=["GET"])
+@v1_rate_limit
 @require_scope("news.read")
 def v1_announcements():
     limit = min(int(request.args.get("limit", 20) or 20), 100)
@@ -227,8 +235,8 @@ def v1_announcements():
     ])
 
 
-@integrations_bp.route("/v1/sso/validate", methods=["POST"])
-@limiter.limit(INTEGRATION_RATE_LIMIT)
+@integrations_v1_bp.route("/sso/validate", methods=["POST"])
+@v1_rate_limit
 @require_scope("sso.verify")
 def v1_sso_validate():
     """Валидация SSO-токена портала: возвращает личность для локального входа продукта."""
@@ -249,8 +257,8 @@ def v1_sso_validate():
                    role=payload.get("role"))
 
 
-@integrations_bp.route("/v1/vacations", methods=["POST"])
-@limiter.limit(INTEGRATION_RATE_LIMIT)
+@integrations_v1_bp.route("/vacations", methods=["POST"])
+@v1_rate_limit
 @require_scope("calendar.write")
 def v1_push_vacations():
     """Приём отпусков от vacation-planner (идемпотентно по externalId).
