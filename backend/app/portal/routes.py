@@ -18,6 +18,7 @@ from app.models import (ActingAssignment, Announcement, AnnouncementRead,
                         CorrespondenceRecord, Department, DepartmentLead, Duty,
                         Employee, PolicyDocument, Position, ReportingLine, User)
 from app.org import rules
+from app.org import importer
 from app.org import lines as line_rules
 from app.org.departments import AMBIGUOUS, has_sibling_name, ids_by_names, resolve_by_name
 from app.org.snapshot import get_structure_snapshot
@@ -1613,6 +1614,80 @@ def delete_position(pos_id):
     db.session.delete(p)
     db.session.commit()
     return "", 204
+
+
+# --- Импорт структуры из CSV (релиз 1.8.0, порция 3) ---
+
+# Значения, которым соответствует «да» во флагах импорта. Строка «false»
+# не должна считаться истиной, поэтому bool() здесь недостаточно.
+_IMPORT_TRUE = {"1", "true", "yes", "y", "on", "да", "д"}
+
+
+def _import_flag(value) -> bool:
+    """Флаг из JSON или формы: ``true``/``1``/``да`` — истина, всё остальное — ложь."""
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return False
+    return str(value).strip().lower() in _IMPORT_TRUE
+
+
+@portal_bp.route("/structure/import", methods=["POST"])
+@require_capability("org.manage")
+def import_structure():
+    """Импорт структуры компании из CSV: план и применение.
+
+    Тело — JSON ``{"content" | "csv": текст, "createMissing": bool,
+    "apply": bool}`` либо файл ``file`` (multipart). Без ``apply`` возвращается
+    только план; с ``apply`` план применяется одной транзакцией.
+    """
+    create_missing = False
+    apply = False
+    upload = request.files.get("file")
+    if upload is not None:
+        content = upload.read().decode("utf-8-sig", errors="replace")
+        create_missing = _import_flag(request.form.get("createMissing"))
+        apply = _import_flag(request.form.get("apply"))
+    else:
+        data = request.get_json(silent=True) or {}
+        raw = data.get("content")
+        if raw is None:
+            raw = data.get("csv")
+        content = raw if isinstance(raw, str) else ""
+        create_missing = _import_flag(data.get("createMissing"))
+        apply = _import_flag(data.get("apply"))
+
+    if not content.strip():
+        return jsonify(error="invalid_request", message="Файл CSV не передан"), 400
+
+    max_depth = _org_max_depth()
+    try:
+        if not apply:
+            plan = importer.plan_import(content, create_missing=create_missing,
+                                        max_depth=max_depth)
+            return jsonify(applied=False, **plan.as_dict())
+        plan, applied = importer.apply_import(content, create_missing=create_missing,
+                                               max_depth=max_depth)
+    except importer.ImportFormatError as error:
+        return jsonify(error="invalid_request", message=str(error)), 400
+    except IntegrityError:
+        # гонка: структуру изменили между проверкой и записью
+        db.session.rollback()
+        return jsonify(error="import_conflict",
+                       message="Структура изменилась во время импорта — "
+                               "повторите проверку"), 409
+
+    if not applied:
+        db.session.rollback()
+        return jsonify(error="import_has_errors", message="Исправьте ошибки в файле",
+                       applied=False, **plan.as_dict()), 409
+
+    db.session.commit()
+    data = plan.as_dict()
+    audit.log("structure.imported", "structure", None,
+              details={"summary": data["summary"],
+                       "departments": [item["path"] for item in data["departments"]][:50]})
+    return jsonify(applied=True, **data)
 
 
 # --- Функциональные линии подчинения и замещения (релиз 1.8.0, порция 2б) ---

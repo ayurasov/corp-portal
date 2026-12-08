@@ -2,13 +2,14 @@
 // руководителей, правила циклов и глубины, снимок структуры, счётчики, аудит),
 // порция 2а (сквозной переход на department_id: фильтры, справочник с путём,
 // обязанности, пользователи, переходы в интерфейсе), порция 2б (функциональное
-// подчинение и замещения) и порция 2в (уникальность названия подразделения
-// среди соседей).
+// подчинение и замещения), порция 2в (уникальность названия подразделения
+// среди соседей) и порция 3 (импорт структуры из CSV: план → применение).
 // Запуск: tools/ui/run_limited.sh node tools/ui/check_v180.mjs
 //
 // Скрипт обращается к стенду по HTTP и убирает за собой: тестовый отдел
 // удаляется, назначение руководителя снимается, настройка глубины возвращается,
-// линии подчинения и замещения удаляются, проверочные подразделения убираются.
+// линии подчинения и замещения удаляются, проверочные подразделения и
+// импортированные сотрудники убираются.
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
 const BASE = process.env.CP_BASE || 'http://192.168.2.129:4090'
@@ -646,6 +647,147 @@ if (parentA.status !== 201 || parentB.status !== 201) {
   cleanupFailed === 0
     ? ok(`уборка: проверочные подразделения удалены (${madeDeptIds.length})`)
     : fail(`уборка: не удалось удалить подразделений — ${cleanupFailed}`)
+}
+
+// --- Порция 3: импорт структуры из CSV «план → применение» ---
+const mark3 = Date.now().toString(36)
+const importRoot = `Импорт ${mark3}`
+const importChild = `Отдел импорта ${mark3}`
+const headEmail = `import-head-${mark3}@example.local`
+const staffEmail = `import-staff-${mark3}@example.local`
+const dirsBefore = await api(page, '/directories')
+const structBefore = await api(page, '/structure')
+const deptCountBefore = (dirsBefore.data?.departments || []).length
+
+const csvGood = [
+  'email;ФИО;Подразделение;Руководитель;Руководит',
+  `${headEmail};Руководитель импорта;${importRoot};;да`,
+  `${staffEmail};Сотрудник импорта;${importRoot} / ${importChild};${headEmail};`,
+].join('\n')
+const csvBad = [
+  'email;ФИО;Подразделение;Руководитель;Руководит',
+  `${headEmail};Руководитель импорта;${importRoot};;да`,
+  `${staffEmail};Сотрудник импорта;;nobody-${mark3}@example.local;`,
+].join('\n')
+
+const badFormat = await api(page, '/structure/import', {
+  method: 'POST', body: { content: 'email;ФИО\nx@example.local;Тест' },
+})
+badFormat.status === 400
+  ? ok('импорт: файл без столбца подразделения отклонён (400)')
+  : fail(`импорт: файл без столбца подразделения вернул ${badFormat.status}`)
+
+const plan = await api(page, '/structure/import', {
+  method: 'POST', body: { content: csvGood, createMissing: true, apply: false },
+})
+const summary = plan.data?.summary || {}
+plan.status === 200 && plan.data?.applied === false && plan.data?.canApply === true
+  && summary.createDepartments === 2 && summary.createEmployees === 2 && summary.assignLeads === 1
+  && (plan.data?.rows || []).length === 2 && (plan.data?.rows || []).every((r) => r.action === 'create')
+  ? ok(`импорт: план посчитан без записи (подразделений +${summary.createDepartments}, сотрудников +${summary.createEmployees})`)
+  : fail(`импорт: план — ${plan.status} ${JSON.stringify(plan.data?.summary)}`)
+
+const dirsAfterPlan = await api(page, '/directories')
+const deptCountAfterPlan = (dirsAfterPlan.data?.departments || []).length
+deptCountAfterPlan === deptCountBefore
+  ? ok('импорт: план ничего не записал в базу')
+  : fail(`импорт: после плана подразделений ${deptCountAfterPlan} вместо ${deptCountBefore}`)
+
+const planBad = await api(page, '/structure/import', {
+  method: 'POST', body: { content: csvBad, createMissing: true, apply: false },
+})
+const badRows = (planBad.data?.rows || []).filter((r) => r.action === 'error')
+planBad.status === 200 && planBad.data?.canApply === false && badRows.length >= 1
+  && (planBad.data?.summary?.errors || 0) >= 1
+  ? ok(`импорт: план с ошибками не допускает применения (ошибок ${planBad.data?.summary?.errors})`)
+  : fail(`импорт: план с ошибками — ${planBad.status} ${JSON.stringify(planBad.data?.summary)}`)
+
+const applyBad = await api(page, '/structure/import', {
+  method: 'POST', body: { content: csvBad, createMissing: true, apply: true },
+})
+const dirsAfterBad = await api(page, '/directories')
+applyBad.status === 409 && applyBad.data?.error === 'import_has_errors'
+  && (dirsAfterBad.data?.departments || []).length === deptCountBefore
+  ? ok('импорт: применение с ошибками отклонено (409) и ничего не изменило')
+  : fail(`импорт: применение с ошибками — ${applyBad.status}, подразделений ${(dirsAfterBad.data?.departments || []).length}`)
+
+const applied = await api(page, '/structure/import', {
+  method: 'POST', body: { content: csvGood, createMissing: true, apply: true },
+})
+applied.status === 200 && applied.data?.applied === true
+  ? ok('импорт: план применён одной транзакцией')
+  : fail(`импорт: применение вернуло ${applied.status} — ${JSON.stringify(applied.data)?.slice(0, 200)}`)
+
+// --- что именно получилось ---
+const structAfter = await api(page, '/structure')
+const importedFlat = flatten(structAfter.data?.items)
+const importedNodes = importedFlat.map((x) => x.node)
+const rootNode = importedNodes.find((n) => n.name === importRoot)
+const childNode = importedNodes.find((n) => n.name === importChild)
+// в снимке вложенность задаётся через children — поля parentId у узла нет
+const nested = rootNode && childNode && (rootNode.children || []).some((c) => c.id === childNode.id)
+nested
+  ? ok(`импорт: подразделения созданы по пути («${importRoot}» → «${importChild}»)`)
+  : fail(`импорт: в снимке нет вложенности — ${JSON.stringify({ root: rootNode?.id, child: childNode?.id })}`)
+
+rootNode?.leads?.length === 1 && rootNode.leads[0].isPrimary === true
+  ? ok('импорт: руководитель подразделения назначен основным')
+  : fail(`импорт: назначений руководителя ${rootNode?.leads?.length}`)
+
+childNode?.directCount === 1 && rootNode?.directCount === 1
+  ? ok('импорт: сотрудники распределены по подразделениям')
+  : fail(`импорт: штат подразделений ${rootNode?.directCount} / ${childNode?.directCount}`)
+
+structAfter.data?.version > structBefore.data?.version
+  ? ok(`импорт: версия структуры выросла ${structBefore.data?.version} → ${structAfter.data?.version}`)
+  : fail(`импорт: версия структуры не изменилась (${structBefore.data?.version} → ${structAfter.data?.version})`)
+
+const auditImport = await api(page, '/users/audit?entity=structure&perPage=20')
+;(auditImport.data?.items || []).some((item) => item.action === 'structure.imported')
+  ? ok('импорт: в аудите есть событие structure.imported')
+  : fail('импорт: в аудите нет события structure.imported')
+
+// --- Уборка: сотрудники, затем подразделения (сначала вложенные) ---
+let importCleanupFailed = 0
+for (const email of [staffEmail, headEmail]) {
+  const found = await api(page, `/employees?q=${encodeURIComponent(email)}&perPage=10`)
+  for (const person of found.data?.items || []) {
+    const removed = await api(page, `/employees/${person.id}`, { method: 'DELETE' })
+    if (removed.status !== 204) importCleanupFailed += 1
+  }
+}
+const dirsCleanup = await api(page, '/directories')
+const leftovers = (dirsCleanup.data?.departments || [])
+  .filter((d) => d.path === importRoot || d.path.startsWith(`${importRoot} /`))
+  .sort((a, b) => b.path.length - a.path.length)
+for (const department of leftovers) {
+  const removed = await api(page, `/departments/${department.id}`, { method: 'DELETE' })
+  if (removed.status !== 204) importCleanupFailed += 1
+}
+const dirsFinal = await api(page, '/directories')
+importCleanupFailed === 0 && (dirsFinal.data?.departments || []).length === deptCountBefore
+  ? ok('уборка: импортированные сотрудники и подразделения удалены')
+  : fail(`уборка: не удалено ${importCleanupFailed}, подразделений ${(dirsFinal.data?.departments || []).length} вместо ${deptCountBefore}`)
+
+// --- Интерфейс: вкладка «Импорт CSV» в администрировании ---
+// Пример из файла только проверяется (план), ничего не применяется.
+await page.goto(`${BASE}/admin?tab=structure`, { waitUntil: 'networkidle' })
+const importTab = page.locator('.view-toggle button:has-text("Импорт CSV")')
+if (await importTab.count()) {
+  await importTab.first().click()
+  const panel = page.locator('.structure-import')
+  await panel.locator('textarea').first().waitFor({ timeout: 10000 })
+  await panel.locator('button:has-text("Вставить пример")').first().click()
+  await panel.locator('button:has-text("Проверить")').first().click()
+  await panel.locator('table.grid').first().waitFor({ timeout: 15000 }).catch(() => null)
+  const planRows = await panel.locator('table.grid tbody tr').count()
+  const applyDisabled = await panel.locator('button:has-text("Применить")').first().isDisabled()
+  const panelText = (await panel.innerText()) || ''
+  planRows >= 3 && panelText.includes('Новых подразделений') && applyDisabled
+    ? ok(`интерфейс: план показан в таблице (${planRows} строк), «Применить» заблокирована при ошибках`)
+    : fail(`интерфейс: план не показан — строк ${planRows}, «Применить» заблокирована: ${applyDisabled}`)
+} else {
+  fail('интерфейс: вкладка «Импорт CSV» не найдена')
 }
 
 if (errors.length) {

@@ -975,6 +975,54 @@ const mockRepo = {
     await delay()
     return { created: 0, skipped: 0, errors: [] }
   },
+  /**
+   * Импорт структуры из CSV (mock-режим): данные не меняются, возвращается
+   * образец плана — чтобы интерфейс можно было собрать без сервера.
+   * Ошибки плана в mock-режиме не воспроизводятся: их проверяет стенд.
+   */
+  async importStructure(payload = {}) {
+    await delay()
+    const plan = {
+      source: 'csv',
+      canApply: true,
+      summary: {
+        rows: 3, createDepartments: 1, createPositions: 1, createEmployees: 0,
+        updateEmployees: 1, unchanged: 2, assignLeads: 1, errors: 0,
+      },
+      departments: [
+        { path: 'ООО «Компания» / Продажи', name: 'Продажи', kind: 'department', sortOrder: 100 },
+      ],
+      positions: [{ name: 'Начальник отдела' }],
+      rows: [
+        {
+          line: 2, employeeId: 1, name: 'Иванов Иван', email: 'ceo@company.ru',
+          externalId: '', login: '', department: 'ООО «Компания»',
+          position: 'Генеральный директор', manager: '', managerExplicit: false,
+          isHead: true, action: 'unchanged', changes: [], errors: [],
+        },
+        {
+          line: 3, employeeId: 5, name: 'Петрова Анна', email: 'sales@company.ru',
+          externalId: '', login: '', department: 'ООО «Компания» / Продажи',
+          position: 'Начальник отдела', manager: 'Иванов Иван', managerExplicit: false,
+          isHead: true, action: 'update',
+          changes: [
+            { field: 'department', old: 'Администрация', new: 'ООО «Компания» / Продажи' },
+            { field: 'head', old: '', new: 'Петрова Анна' },
+          ],
+          errors: [],
+        },
+        {
+          line: 4, employeeId: 6, name: 'Сидоров Пётр', email: 'manager@company.ru',
+          externalId: '', login: '', department: 'ООО «Компания» / Продажи',
+          position: 'Менеджер', manager: 'Петрова Анна', managerExplicit: false,
+          isHead: false, action: 'unchanged', changes: [], errors: [],
+        },
+      ],
+      cycles: [],
+      errors: [],
+    }
+    return { applied: !!payload.apply, ...plan }
+  },
   /** История изменений сущности — в mock-режиме пустая лента с корректной пагинацией. */
   async entityHistory(_entityType, _entityId, params = {}) {
     await delay()
@@ -1133,6 +1181,13 @@ const httpRepo = {
   auditExportUrl: (params) => buildAuditExportUrl(params),
   /** Загрузка учётных записей из CSV: {content} или файл. Отчёт {created, skipped, errors}. */
   importUsers: (payload) => http.post('/users/import', payload),
+  /**
+   * Импорт структуры из CSV в два шага: {content, createMissing, apply}.
+   * apply=false — план (счётчики, новые подразделения, строки); apply=true —
+   * применение одной транзакцией; при ошибках сервер отвечает 409 с тем же
+   * планом в payload.
+   */
+  importStructure: (payload) => http.post('/structure/import', payload),
   /** Состояние системы: проверки базы данных, миграций, таблиц и диска. */
   systemHealth: () => http.get('/system/health'),
   /** История изменений сущности: {items, total, page, perPage, pages}. */

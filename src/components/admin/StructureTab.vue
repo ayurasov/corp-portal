@@ -11,6 +11,7 @@ import AppIcon from '../common/AppIcon.vue'
 import ConfirmModal from '../common/ConfirmModal.vue'
 import EmptyState from '../common/EmptyState.vue'
 import ModalBase from '../common/ModalBase.vue'
+import StructureImportPanel from './StructureImportPanel.vue'
 import { repo } from '../../repositories'
 import { usePortalStore } from '../../stores/portalStore'
 import { useToastStore } from '../../stores/toastStore'
@@ -242,6 +243,12 @@ async function confirmDelete() {
     toast.push(e.payload?.message || 'Не удалось удалить', 'error')
   }
 }
+
+/** Импорт структуры применён: справочник и снимок структуры устарели. */
+async function onImported() {
+  await portal.fetchDirectories()
+  await loadStructureMeta()
+}
 </script>
 
 <template>
@@ -252,6 +259,9 @@ async function confirmDelete() {
       </button>
       <button :class="{ active: tab === 'positions' }" type="button" @click="tab = 'positions'">
         <AppIcon name="briefcase" :size="14" /> Должности
+      </button>
+      <button :class="{ active: tab === 'import' }" type="button" @click="tab = 'import'">
+        <AppIcon name="upload" :size="14" /> Импорт CSV
       </button>
     </div>
     <button v-if="tab === 'departments'" class="btn btn-primary" style="margin-left: auto" type="button" @click="openDept()">
@@ -281,7 +291,7 @@ async function confirmDelete() {
     </table>
   </div>
 
-  <div v-else class="card card-pad" style="max-width: 640px">
+  <div v-else-if="tab === 'positions'" class="card card-pad" style="max-width: 640px">
     <div class="toolbar" style="margin-bottom: 10px">
       <input v-model="newPosition" class="input" style="flex: 1" type="text" placeholder="Название должности…" @keydown.enter="addPosition">
       <button class="btn" type="button" @click="addPosition"><AppIcon name="plus" :size="14" /> Добавить</button>
@@ -296,6 +306,8 @@ async function confirmDelete() {
     </div>
     <EmptyState v-if="!portal.directories.positions.length" icon="briefcase" title="Должностей нет" />
   </div>
+
+  <StructureImportPanel v-else-if="tab === 'import'" @applied="onImported" />
 
   <ModalBase v-if="deptModal" :title="deptForm.id ? 'Редактирование отдела' : 'Новый отдел'" @close="deptModal = false">
     <form @submit.prevent="saveDept">

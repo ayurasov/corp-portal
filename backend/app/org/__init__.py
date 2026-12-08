@@ -5,6 +5,7 @@
 * ``rules`` — чистые правила (непосредственный руководитель, циклы, глубина);
 * ``lines`` — правила функциональных линий подчинения и замещений;
 * ``departments`` — поиск отделов по названию (обратная совместимость);
+* ``importer`` — импорт структуры из CSV: план и применение;
 * ``state`` — версия структуры: растёт при каждом изменении;
 * ``snapshot`` — снимок структуры целиком (дерево, счётчики, отпечаток).
 
@@ -13,5 +14,6 @@
 """
 
 from app.org import departments, lines, rules, snapshot, state  # noqa: F401
+from app.org import importer  # noqa: F401  (после правил: импортёр их использует)
 
-__all__ = ["departments", "lines", "rules", "snapshot", "state"]
+__all__ = ["departments", "importer", "lines", "rules", "snapshot", "state"]
