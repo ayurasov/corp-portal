@@ -149,6 +149,28 @@ if (!skip('notifications')) {
 // Администрирование: вкладка пользователей (фильтры, сводка, экспорт/импорт)
 await shot('/admin?tab=users', 'admin-users', { wait: 1500 })
 
+// Администрирование: вкладка «Перенос» структуры (v1.8.0, порция 5а).
+// Пример из файла только проверяется — ничего не применяется.
+if (!skip('structure-transfer')) {
+  await page.goto(`${BASE}/admin?tab=structure`, { waitUntil: 'networkidle' })
+  await page.waitForTimeout(1500)
+  const transferTab = page.locator('.view-toggle button:has-text("Перенос")').first()
+  if (await transferTab.count()) {
+    await transferTab.click()
+    const panel = page.locator('.structure-transfer')
+    await panel.locator('textarea').first().waitFor({ timeout: 10000 })
+    await panel.locator('button:has-text("Вставить пример")').first().click()
+    await panel.locator('button:has-text("Проверить")').first().click()
+    await panel.locator('table.grid').first().waitFor({ timeout: 15000 }).catch(() => null)
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: `${OUT}/structure-transfer.png` })
+    save('structure-transfer')
+    console.log('✓ structure-transfer')
+  } else {
+    console.log('✗ structure-transfer: вкладка «Перенос» не найдена')
+  }
+}
+
 // Администрирование: состояние системы
 await shot('/admin?tab=health', 'health', { wait: 1500 })
 

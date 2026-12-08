@@ -15,6 +15,9 @@ from __future__ import annotations
 # продукте пока нет (он появится в v1.9.0) — значение любая строка.
 DEPARTMENT_KIND_MAX = 32
 
+# Предельная длина названия отдела (``departments.name``).
+DEPARTMENT_NAME_MAX = 160
+
 # Предельная глубина дерева отделов, если её не задали настройкой.
 DEFAULT_MAX_DEPTH = 10
 # Границы настройки ``org_max_depth``.

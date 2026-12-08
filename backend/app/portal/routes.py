@@ -2,6 +2,7 @@
 
 import datetime as dt
 import inspect
+import json
 import os
 
 from flask import current_app, jsonify, request, send_from_directory
@@ -20,6 +21,7 @@ from app.models import (ActingAssignment, Announcement, AnnouncementRead,
 from app.org import rules
 from app.org import importer
 from app.org import lines as line_rules
+from app.org import transfer
 from app.org.departments import AMBIGUOUS, has_sibling_name, ids_by_names, resolve_by_name
 from app.org.snapshot import flat_departments, get_structure_snapshot
 from app.org.state import bump_structure_version
@@ -1440,7 +1442,8 @@ def create_department():
                        message=f"Глубина структуры превысит предел {limit}: "
                                f"новый отдел окажется на уровне {depth}"), 409
 
-    d = Department(name=name[:160], description=(data.get("description") or "").strip(),
+    d = Department(name=name[:rules.DEPARTMENT_NAME_MAX],
+                   description=(data.get("description") or "").strip(),
                    parent_id=parent_id, kind=kind, sort_order=sort_order,
                    reports_to_none=reports_to_none)
     db.session.add(d)
@@ -1485,7 +1488,7 @@ def update_department(dept_id):
         name = (data.get("name") or "").strip()
         if not name:
             return jsonify(error="invalid_request", message="Название не может быть пустым"), 400
-        new_name = normalize_text(name)[:160]
+        new_name = normalize_text(name)[:rules.DEPARTMENT_NAME_MAX]
     new_description = d.description
     if "description" in data:
         new_description = normalize_text(data.get("description"))
@@ -1761,6 +1764,87 @@ def import_structure():
               details={"summary": data["summary"],
                        "departments": [item["path"] for item in data["departments"]][:50]})
     return jsonify(applied=True, **data)
+
+
+# --- Перенос структуры между окружениями (релиз 1.8.0, порция 5а) ---
+
+@portal_bp.route("/structure/transfer/export", methods=["GET"])
+@require_capability("org.manage")
+def export_structure_transfer():
+    """Файл ``podelu.org-structure`` со структурой компании.
+
+    Файл выгружают на одном стенде и загружают на другом: подразделения
+    сопоставляются по пути от корня, сотрудники — по табельному номеру,
+    email и логину. Сами сотрудники в файл не попадают.
+    """
+    payload = transfer.export_structure(max_depth=_org_max_depth())
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    file_name = f"podelu-structure-{dt.date.today().isoformat()}.json"
+    return current_app.response_class(text, mimetype="application/json", headers={
+        "Content-Disposition": f'attachment; filename="{file_name}"',
+        "Cache-Control": "no-store",
+    })
+
+
+@portal_bp.route("/structure/transfer/import", methods=["POST"])
+@require_capability("org.manage")
+def import_structure_transfer():
+    """Загрузка файла ``podelu.org-structure``: план и применение.
+
+    Тело — JSON ``{"content": текст файла, "skipMissingEmployees": bool,
+    "replaceLeads": bool, "applySettings": bool, "apply": bool}`` либо файл
+    ``file`` (multipart). Без ``apply`` возвращается только план; с ``apply``
+    план применяется одной транзакцией.
+    """
+    flags = {"skipMissingEmployees": False, "replaceLeads": False,
+             "applySettings": False, "apply": False}
+    upload = request.files.get("file")
+    if upload is not None:
+        content = upload.read().decode("utf-8-sig", errors="replace")
+        for key in flags:
+            flags[key] = _import_flag(request.form.get(key))
+    else:
+        body = request.get_json(silent=True) or {}
+        raw = body.get("content")
+        content = raw if isinstance(raw, str) else ""
+        for key in flags:
+            flags[key] = _import_flag(body.get(key))
+
+    if not content.strip():
+        return jsonify(error="invalid_request", message="Файл переноса не передан"), 400
+
+    options = {
+        "max_depth": _org_max_depth(),
+        "skip_missing_employees": flags["skipMissingEmployees"],
+        "replace_leads": flags["replaceLeads"],
+        "apply_settings": flags["applySettings"],
+    }
+    try:
+        if not flags["apply"]:
+            plan = transfer.plan_transfer(content, **options)
+            return jsonify(applied=False, **plan.as_dict())
+        plan, applied = transfer.apply_transfer(content, **options)
+    except transfer.TransferFormatError as error:
+        return jsonify(error="invalid_request", message=str(error)), 400
+    except IntegrityError:
+        # гонка: структуру изменили между проверкой и записью
+        db.session.rollback()
+        return jsonify(error="import_conflict",
+                       message="Структура изменилась во время переноса — "
+                               "повторите проверку"), 409
+
+    if not applied:
+        db.session.rollback()
+        return jsonify(error="import_has_errors", message="Исправьте ошибки в файле",
+                       applied=False, **plan.as_dict()), 409
+
+    db.session.commit()
+    payload = plan.as_dict()
+    audit.log("structure.transferred", "structure", None,
+              details={"summary": payload["summary"],
+                       "departments": [item["path"] for item in payload["departments"]][:50],
+                       "missingInFile": payload["missingInFile"][:50]})
+    return jsonify(applied=True, **payload)
 
 
 # --- Функциональные линии подчинения и замещения (релиз 1.8.0, порция 2б) ---

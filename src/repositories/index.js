@@ -271,6 +271,132 @@ function mockStructurePeople() {
 
 
 /**
+ * Ссылка на сотрудника в файле переноса (mock-режим): табельного номера у
+ * демо-сотрудников нет, поэтому остаются email и ФИО.
+ */
+function mockTransferRef(employeeId) {
+  const employee = mockEmployees.find((item) => item.id === Number(employeeId))
+  if (!employee) return {}
+  return {
+    externalId: '',
+    email: (employee.email || '').toLowerCase(),
+    login: '',
+    fullName: employee.fullName,
+  }
+}
+
+/**
+ * Документ `podelu.org-structure` из данных mock-режима — чтобы выгрузка и
+ * загрузка переноса работали без сервера.
+ */
+function mockTransferDocument() {
+  const departments = mockStructureState.departments
+  return {
+    format: 'podelu.org-structure',
+    version: 1,
+    exportedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+    source: {
+      departments: departments.length,
+      employees: mockEmployees.length,
+      structureVersion: mockStructure.version,
+      fingerprint: mockStructure.fingerprint,
+    },
+    settings: { orgMaxDepth: mockStructure.maxDepth ?? 10 },
+    departments: departments.map((d) => ({
+      path: mockDepartmentPath(departments, d),
+      name: d.name,
+      description: d.description || '',
+      kind: d.kind || 'department',
+      sortOrder: d.sortOrder ?? 100,
+      reportsToNone: !!d.reportsToNone,
+      leads: mockStructureState.leads
+        .filter((lead) => lead.departmentId === d.id)
+        .map((lead) => ({
+          employee: mockTransferRef(lead.employeeId),
+          isPrimary: !!lead.isPrimary,
+        })),
+    })),
+    lines: mockOrgLinksState.reportingLines.map((line) => ({
+      employee: mockTransferRef(line.employeeId),
+      manager: mockTransferRef(line.managerId),
+      startsAt: line.startsAt || null,
+      endsAt: line.endsAt || null,
+      comment: line.comment || '',
+    })),
+    acting: mockOrgLinksState.acting.map((record) => ({
+      acting: mockTransferRef(record.actingEmployeeId),
+      for: mockTransferRef(record.forEmployeeId),
+      startsAt: record.startsAt || null,
+      endsAt: record.endsAt || null,
+      comment: record.comment || '',
+    })),
+  }
+}
+
+/** План переноса для mock-режима: те же поля, что у сервера. */
+function mockTransferPlan() {
+  return {
+    source: 'podelu.org-structure',
+    canApply: true,
+    summary: {
+      departments: 2, createDepartments: 1, updateDepartments: 1, unchangedDepartments: 0,
+      addLeads: 1, updateLeads: 0, removeLeads: 0, addLines: 1, addActing: 0,
+      skipLines: 0, skipActing: 0, applySettings: 0, missingInFile: 1, errors: 0, warnings: 1,
+    },
+    departments: [
+      {
+        path: 'Администрация / Служба персонала',
+        parentPath: 'Администрация',
+        name: 'Служба персонала',
+        action: 'update',
+        changes: { kind: ['служба', 'департамент'] },
+        kind: 'департамент',
+        sortOrder: 200,
+        reportsToNone: false,
+        leads: [],
+      },
+      {
+        path: 'Администрация / Служба персонала / Отдел кадров',
+        parentPath: 'Администрация / Служба персонала',
+        name: 'Отдел кадров',
+        action: 'create',
+        changes: {},
+        kind: 'отдел',
+        sortOrder: 100,
+        reportsToNone: false,
+        leads: [],
+      },
+    ],
+    leads: [
+      {
+        path: 'Администрация / Служба персонала',
+        employeeId: 2,
+        employeeName: 'Каменских Ирина Львовна',
+        action: 'add',
+        isPrimary: true,
+      },
+    ],
+    lines: [
+      {
+        employeeId: 6,
+        employeeName: 'Лебедев Максим Игоревич',
+        managerId: 5,
+        managerName: 'Юрасов Александр В. (демо)',
+        action: 'add',
+        startsAt: '2026-01-01T00:00:00',
+        endsAt: null,
+        comment: 'Ведение релиза',
+      },
+    ],
+    acting: [],
+    settings: { orgMaxDepth: 10, portal: 10, changed: false, applied: false },
+    missingInFile: ['ФинСлужба'],
+    errors: [],
+    warnings: ['Настройка глубины из файла не применяется: флаг «применить настройки» не передан'],
+  }
+}
+
+/**
  * Блоки карточки сотрудника в mock-режиме: функциональные руководители,
  * счётчик активных функциональных подчинённых и замещения (обе стороны).
  */
@@ -379,6 +505,23 @@ const mockRepo = {
   },
   /** Ссылка на выгрузку подразделений в CSV (представление «Таблица»). */
   structureExportUrl: (params = {}) => buildCsvUrl('/structure/export', params),
+  /**
+   * Ссылка на файл переноса структуры (mock-режим): документ собирается из
+   * демо-данных и отдаётся как data-URL — сервера в этом режиме нет.
+   */
+  structureTransferExportUrl: () => {
+    const text = JSON.stringify(mockTransferDocument(), null, 2)
+    return `data:application/json;charset=utf-8,${encodeURIComponent(text)}`
+  },
+  /**
+   * Загрузка файла переноса структуры (mock-режим): данные не меняются,
+   * возвращается образец плана — чтобы интерфейс можно было собрать без
+   * сервера. Ошибки плана в mock-режиме не воспроизводятся.
+   */
+  async importStructureTransfer(payload = {}) {
+    await delay()
+    return { applied: !!payload.apply, ...mockTransferPlan() }
+  },
   /** Назначения руководителей отдела (mock-режим). */
   async departmentLeads(deptId) {
     await delay()
@@ -1249,6 +1392,15 @@ const httpRepo = {
    * планом в payload.
    */
   importStructure: (payload) => http.post('/structure/import', payload),
+  /**
+   * Перенос структуры между окружениями в два шага: {content,
+   * skipMissingEmployees, replaceLeads, applySettings, apply}. apply=false —
+   * план; apply=true — применение одной транзакцией; при ошибках сервер
+   * отвечает 409 с тем же планом в payload.
+   */
+  importStructureTransfer: (payload) => http.post('/structure/transfer/import', payload),
+  /** Ссылка на выгрузку файла переноса структуры (podelu.org-structure). */
+  structureTransferExportUrl: () => buildCsvUrl('/structure/transfer/export'),
   /** Состояние системы: проверки базы данных, миграций, таблиц и диска. */
   systemHealth: () => http.get('/system/health'),
   /** История изменений сущности: {items, total, page, perPage, pages}. */

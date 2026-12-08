@@ -5,14 +5,16 @@
 // подчинение и замещения), порция 2в (уникальность названия подразделения
 // среди соседей), порция 3 (импорт структуры из CSV: план → применение) и
 // порция 4 (четыре представления структуры, поиск с раскрытием пути, выгрузка
-// подразделений в CSV, сохранение выбранного вида за пользователем).
+// подразделений в CSV, сохранение выбранного вида за пользователем) и порция 5а
+// (перенос структуры между окружениями файлом podelu.org-structure: выгрузка,
+// план, применение, повторная загрузка, вкладка «Перенос»).
 // Запуск: tools/ui/run_limited.sh node tools/ui/check_v180.mjs
 //
 // Скрипт обращается к стенду по HTTP и убирает за собой: тестовый отдел
 // удаляется, назначение руководителя снимается, настройка глубины возвращается,
 // линии подчинения и замещения удаляются, проверочные подразделения и
 // импортированные сотрудники убираются, настройки представления возвращаются
-// к значениям по умолчанию.
+// к значениям по умолчанию, подразделения и связи переноса удаляются.
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
 const BASE = process.env.CP_BASE || 'http://192.168.2.129:4090'
@@ -79,6 +81,13 @@ page.on('console', (m) => {
   }
 })
 await login(page)
+
+// Вид структуры по умолчанию — дерево: интерфейсные проверки ждут именно его,
+// а сохранённый за пользователем вид мог остаться от прошлого прогона.
+await api(page, '/preferences', {
+  method: 'PATCH',
+  body: { preferences: { structureView: 'tree', structureOrientation: 'vertical' } },
+})
 
 // --- Снимок структуры: новые поля ---
 const structure = await api(page, '/structure')
@@ -978,6 +987,302 @@ const prefsReset = await api(page, '/preferences', {
 prefsReset.status === 200 && prefsReset.data?.preferences?.structureView === 'tree'
   ? ok('уборка: настройки представления возвращены к значениям по умолчанию')
   : fail(`уборка: настройки не сброшены — ${prefsReset.status}`)
+
+// --- Порция 5а: перенос структуры между окружениями ---
+// Файл podelu.org-structure: выгрузка, план, применение, повторная загрузка.
+const mark5 = Date.now().toString(36)
+const transferRoot = `Перенос ${mark5}`
+const transferChild = `Отдел переноса ${mark5}`
+const transferDeptBefore = ((await api(page, '/directories')).data?.departments || []).length
+const transferStructureBefore = await api(page, '/structure')
+const transferDepthBefore = (await api(page, '/settings')).data?.settings?.org_max_depth
+
+// выгрузка: файл отдаётся вложением, не кэшируется и не содержит сотрудников
+const transferExport = await page.evaluate(async () => {
+  const res = await fetch('/api/structure/transfer/export', { credentials: 'include' })
+  const text = await res.text()
+  let data = null
+  try { data = JSON.parse(text) } catch { data = null }
+  return {
+    status: res.status,
+    disposition: res.headers.get('Content-Disposition') || '',
+    cacheControl: res.headers.get('Cache-Control') || '',
+    format: data?.format,
+    version: data?.version,
+    departments: (data?.departments || []).length,
+    lines: Array.isArray(data?.lines),
+    acting: Array.isArray(data?.acting),
+    hasEmployees: 'employees' in (data || {}),
+    orgMaxDepth: data?.settings?.orgMaxDepth,
+  }
+})
+transferExport.status === 200 && transferExport.format === 'podelu.org-structure'
+  && transferExport.version === 1 && transferExport.disposition.includes('podelu-structure-')
+  && transferExport.cacheControl.includes('no-store')
+  && transferExport.departments === transferDeptBefore
+  && transferExport.lines && transferExport.acting && !transferExport.hasEmployees
+  ? ok(`перенос: выгрузка отдаёт файл формата (подразделений ${transferExport.departments}, сотрудников нет)`)
+  : fail(`перенос: выгрузка — ${JSON.stringify(transferExport).slice(0, 260)}`)
+
+const transferBad = await api(page, '/structure/transfer/import', {
+  method: 'POST', body: { content: '{"format": "other", "version": 1, "departments": []}' },
+})
+transferBad.status === 400 && transferBad.data?.error === 'invalid_request'
+  ? ok('перенос: файл чужого формата отклонён (400)')
+  : fail(`перенос: чужой формат вернул ${transferBad.status}`)
+
+// сотрудник не найден: ошибка плана, применение 409 и база не меняется
+const transferMissing = {
+  format: 'podelu.org-structure',
+  version: 1,
+  settings: { orgMaxDepth: 10 },
+  departments: [{
+    path: transferRoot,
+    name: transferRoot,
+    kind: 'department',
+    sortOrder: 100,
+    description: '',
+    reportsToNone: false,
+    leads: [{
+      employee: {
+        externalId: '',
+        email: `nobody-${mark5}@example.local`,
+        login: '',
+        fullName: 'Никого нет',
+      },
+      isPrimary: true,
+    }],
+  }],
+  lines: [],
+  acting: [],
+}
+const transferMissingPlan = await api(page, '/structure/transfer/import', {
+  method: 'POST', body: { content: JSON.stringify(transferMissing) },
+})
+const transferMissingApply = await api(page, '/structure/transfer/import', {
+  method: 'POST', body: { content: JSON.stringify(transferMissing), apply: true },
+})
+const transferDeptAfterMissing = ((await api(page, '/directories')).data?.departments || []).length
+transferMissingPlan.status === 200 && transferMissingPlan.data?.canApply === false
+  && (transferMissingPlan.data?.summary?.errors || 0) >= 1
+  && transferMissingApply.status === 409 && transferMissingApply.data?.error === 'import_has_errors'
+  && transferDeptAfterMissing === transferDeptBefore
+  ? ok('перенос: ненайденный сотрудник блокирует применение (409), база не изменилась')
+  : fail(`перенос: ненайденный сотрудник — план ${transferMissingPlan.status}, применение ${transferMissingApply.status}`)
+
+const transferSkipPlan = await api(page, '/structure/transfer/import', {
+  method: 'POST',
+  body: { content: JSON.stringify(transferMissing), skipMissingEmployees: true },
+})
+transferSkipPlan.status === 200 && transferSkipPlan.data?.canApply === true
+  && (transferSkipPlan.data?.summary?.warnings || 0) >= 1
+  ? ok('перенос: флаг «пропускать ненайденных» превращает ошибку в предупреждение')
+  : fail(`перенос: флаг пропуска — ${transferSkipPlan.status} ${JSON.stringify(transferSkipPlan.data?.summary)}`)
+
+// пара сотрудников для линии и замещения: без существующих связей и без подчинения
+const transferAll = (await api(page, '/employees?perPage=200')).data?.items || []
+const transferLinesNow = (await api(page, '/reporting-lines?perPage=500')).data?.items || []
+const transferActingNow = (await api(page, '/acting?perPage=500')).data?.items || []
+const transferEdge = (a, b) => transferLinesNow.some((l) => l.employeeId === a && l.managerId === b)
+  || transferActingNow.some((x) => x.actingEmployeeId === a && x.forEmployeeId === b)
+const transferPairs = []
+for (const sub of transferAll) {
+  for (const func of transferAll) {
+    if (sub.id === func.id || sub.managerId === func.id || func.managerId === sub.id) continue
+    if (transferEdge(sub.id, func.id) || transferEdge(func.id, sub.id)) continue
+    transferPairs.push({ sub, func })
+  }
+}
+const transferRef = (person) => ({
+  externalId: person.sourceId || '',
+  email: (person.email || '').toLowerCase(),
+  login: '',
+  fullName: person.fullName,
+})
+const transferBuild = (pair) => ({
+  format: 'podelu.org-structure',
+  version: 1,
+  settings: { orgMaxDepth: 10 },
+  departments: [
+    {
+      path: transferRoot,
+      name: transferRoot,
+      kind: 'company',
+      sortOrder: 10,
+      description: 'Проверка переноса',
+      reportsToNone: true,
+      leads: [],
+    },
+    {
+      path: `${transferRoot} / ${transferChild}`,
+      name: transferChild,
+      kind: 'department',
+      sortOrder: 100,
+      description: '',
+      reportsToNone: false,
+      leads: [{ employee: transferRef(pair.func), isPrimary: true }],
+    },
+  ],
+  lines: [{
+    employee: transferRef(pair.sub),
+    manager: transferRef(pair.func),
+    startsAt: '2026-01-01T00:00:00',
+    endsAt: null,
+    comment: 'проверка переноса',
+  }],
+  acting: [{
+    acting: transferRef(pair.sub),
+    for: transferRef(pair.func),
+    startsAt: '2026-02-01T00:00:00',
+    endsAt: '2026-02-15T00:00:00',
+    comment: 'проверка переноса',
+  }],
+})
+
+// план должен быть применим: линия не должна замкнуть подчинение
+let transferPair = null
+let transferPlan = null
+for (const pair of transferPairs.slice(0, 20)) {
+  const res = await api(page, '/structure/transfer/import', {
+    method: 'POST', body: { content: JSON.stringify(transferBuild(pair)) },
+  })
+  if (res.status === 200 && res.data?.canApply === true) {
+    transferPair = pair
+    transferPlan = res
+    break
+  }
+}
+
+let transferChildNode = null
+if (!transferPair) {
+  fail('перенос: не нашли пару сотрудников, для которой план применим')
+} else {
+  const planSummary = transferPlan.data?.summary || {}
+  planSummary.createDepartments === 2 && planSummary.addLeads === 1
+    && planSummary.addLines === 1 && planSummary.addActing === 1
+    && transferPlan.data?.applied === false
+    ? ok(`перенос: план посчитан без записи (подразделений +${planSummary.createDepartments}, назначений +${planSummary.addLeads}, линий +${planSummary.addLines}, замещений +${planSummary.addActing})`)
+    : fail(`перенос: план — ${JSON.stringify(planSummary)}`)
+
+  const transferDeptAfterPlan = ((await api(page, '/directories')).data?.departments || []).length
+  transferDeptAfterPlan === transferDeptBefore
+    ? ok('перенос: план ничего не записал в базу')
+    : fail(`перенос: после плана подразделений ${transferDeptAfterPlan} вместо ${transferDeptBefore}`)
+
+  const transferContent = JSON.stringify(transferBuild(transferPair))
+  const transferApplied = await api(page, '/structure/transfer/import', {
+    method: 'POST', body: { content: transferContent, apply: true },
+  })
+  transferApplied.status === 200 && transferApplied.data?.applied === true
+    ? ok('перенос: план применён одной транзакцией')
+    : fail(`перенос: применение вернуло ${transferApplied.status} — ${JSON.stringify(transferApplied.data)?.slice(0, 220)}`)
+
+  // --- что именно получилось ---
+  const transferStructureAfter = await api(page, '/structure')
+  const transferNodes = flatten(transferStructureAfter.data?.items).map((x) => x.node)
+  const rootNode5 = transferNodes.find((n) => n.name === transferRoot)
+  transferChildNode = transferNodes.find((n) => n.name === transferChild) || null
+  const nested5 = rootNode5 && transferChildNode
+    && (rootNode5.children || []).some((c) => c.id === transferChildNode.id)
+  nested5 && transferChildNode?.leads?.length === 1 && transferChildNode.leads[0].isPrimary === true
+    ? ok('перенос: подразделения созданы по пути, руководитель назначен основным')
+    : fail(`перенос: в снимке нет вложенности или назначения — ${JSON.stringify({ root: rootNode5?.id, child: transferChildNode?.id, leads: transferChildNode?.leads?.length })}`)
+
+  transferStructureAfter.data?.version > transferStructureBefore.data?.version
+    ? ok(`перенос: версия структуры выросла ${transferStructureBefore.data?.version} → ${transferStructureAfter.data?.version}`)
+    : fail(`перенос: версия структуры не изменилась (${transferStructureBefore.data?.version})`)
+
+  const transferLinesAfter = (await api(page, `/reporting-lines?employeeId=${transferPair.sub.id}`)).data?.items || []
+  const transferActingAfter = (await api(page, '/acting?perPage=500')).data?.items || []
+  const newLine5 = transferLinesAfter.find((l) => l.managerId === transferPair.func.id) || null
+  const newActing5 = transferActingAfter
+    .find((x) => x.actingEmployeeId === transferPair.sub.id && x.forEmployeeId === transferPair.func.id) || null
+  newLine5 && newActing5
+    ? ok('перенос: функциональная линия и замещение добавлены')
+    : fail(`перенос: линия ${!!newLine5}, замещение ${!!newActing5}`)
+
+  const transferAudit = await api(page, '/users/audit?entity=structure&perPage=20')
+  ;(transferAudit.data?.items || []).some((item) => item.action === 'structure.transferred')
+    ? ok('перенос: в аудите есть событие structure.transferred')
+    : fail('перенос: в аудите нет события structure.transferred')
+
+  // повторная загрузка того же файла ничего не дублирует
+  const transferRepeat = await api(page, '/structure/transfer/import', {
+    method: 'POST', body: { content: transferContent, apply: true },
+  })
+  const repeatSummary = transferRepeat.data?.summary || {}
+  const transferDeptAfterRepeat = ((await api(page, '/directories')).data?.departments || []).length
+  transferRepeat.status === 200 && repeatSummary.createDepartments === 0
+    && repeatSummary.addLeads === 0 && repeatSummary.addLines === 0 && repeatSummary.addActing === 0
+    && repeatSummary.skipLines === 1 && repeatSummary.skipActing === 1
+    && transferDeptAfterRepeat === transferDeptBefore + 2
+    ? ok('перенос: повторная загрузка того же файла ничего не дублирует')
+    : fail(`перенос: повторная загрузка — ${JSON.stringify(repeatSummary)}`)
+
+  // настройка глубины применяется только с флагом
+  const depthFile = { ...transferBuild(transferPair), settings: { orgMaxDepth: 12 } }
+  const depthPlan = await api(page, '/structure/transfer/import', {
+    method: 'POST',
+    body: { content: JSON.stringify(depthFile), applySettings: true, apply: true },
+  })
+  const depthAfter = (await api(page, '/settings')).data?.settings?.org_max_depth
+  depthPlan.status === 200 && String(depthAfter) === '12'
+    ? ok('перенос: настройка глубины из файла применена с флагом')
+    : fail(`перенос: глубина после применения — ${depthAfter} (${depthPlan.status})`)
+  const depthRestore = await api(page, '/settings', {
+    method: 'PATCH', body: { org_max_depth: transferDepthBefore || 10 },
+  })
+  depthRestore.status === 200
+    ? ok('уборка: настройка глубины возвращена')
+    : fail(`уборка: настройка глубины не восстановлена — ${depthRestore.status}`)
+
+  // --- уборка: назначение, линия, замещение, затем подразделения (сначала вложенные) ---
+  let transferCleanupFailed = 0
+  if (transferChildNode) {
+    const removedLead = await api(page, `/departments/${transferChildNode.id}/leads/${transferPair.func.id}`, { method: 'DELETE' })
+    if (removedLead.status !== 204) transferCleanupFailed += 1
+  }
+  for (const target of [newLine5, newActing5]) {
+    if (!target) continue
+    const path = target === newLine5 ? `/reporting-lines/${target.id}` : `/acting/${target.id}`
+    const removed = await api(page, path, { method: 'DELETE' })
+    if (removed.status !== 204) transferCleanupFailed += 1
+  }
+  const transferLeftovers = ((await api(page, '/directories')).data?.departments || [])
+    .filter((d) => d.path === transferRoot || d.path.startsWith(`${transferRoot} /`))
+    .sort((a, b) => b.path.length - a.path.length)
+  for (const department of transferLeftovers) {
+    const removed = await api(page, `/departments/${department.id}`, { method: 'DELETE' })
+    if (removed.status !== 204) transferCleanupFailed += 1
+  }
+  const transferDeptFinal = ((await api(page, '/directories')).data?.departments || []).length
+  transferCleanupFailed === 0 && transferDeptFinal === transferDeptBefore
+    ? ok('уборка: подразделения, назначение, линия и замещение переноса удалены')
+    : fail(`уборка: не удалено ${transferCleanupFailed}, подразделений ${transferDeptFinal} вместо ${transferDeptBefore}`)
+}
+
+// --- Интерфейс: вкладка «Перенос» в администрировании ---
+// Пример из файла только проверяется (план), ничего не применяется.
+await page.goto(`${BASE}/admin?tab=structure`, { waitUntil: 'networkidle' })
+const transferTab = page.locator('.view-toggle button:has-text("Перенос")')
+if (await transferTab.count()) {
+  await transferTab.first().click()
+  const panel5 = page.locator('.structure-transfer')
+  await panel5.locator('textarea').first().waitFor({ timeout: 10000 })
+  const exportHref5 = await panel5.locator('[data-testid="transfer-export"]').getAttribute('href')
+  await panel5.locator('button:has-text("Вставить пример")').first().click()
+  await panel5.locator('button:has-text("Проверить")').first().click()
+  await panel5.locator('table.grid').first().waitFor({ timeout: 15000 }).catch(() => null)
+  const rows5 = await panel5.locator('table.grid tbody tr').count()
+  const applyDisabled5 = await panel5.locator('button:has-text("Применить")').first().isDisabled()
+  const panelText5 = (await panel5.innerText()) || ''
+  ;(exportHref5 || '').includes('/structure/transfer/export') && rows5 >= 2
+    && panelText5.includes('Подразделений в файле')
+    ? ok(`интерфейс: вкладка «Перенос» показывает план примера (${rows5} подразделений) и ссылку на выгрузку`)
+    : fail(`интерфейс: вкладка «Перенос» — строк ${rows5}, ссылка ${exportHref5}, «Применить» заблокирована: ${applyDisabled5}`)
+} else {
+  fail('интерфейс: вкладка «Перенос» не найдена')
+}
 
 if (errors.length) {
   errors.forEach((e) => fail(`консоль: ${e}`))
