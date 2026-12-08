@@ -13,7 +13,8 @@ import pytest
 
 from app import create_app
 from app.extensions import db
-from app.models import Department, Employee, Position, User
+from app.models import Department, DepartmentLead, Employee, Position, User
+from app.org.snapshot import clear_structure_cache
 from scripts.import_employees_doclib3 import department_hierarchy, manager_source_id
 
 
@@ -100,16 +101,25 @@ def test_department_hierarchy_skips_cycles(app):
 # --- API ---
 
 def test_structure_returns_tree_with_leads(client, app):
-    """Структура: дерево отделов, счётчики и руководитель отдела."""
+    """Структура: дерево отделов, счётчики и руководитель отдела.
+
+    Руководитель отдела назначается явно (``department_leads``): эвристики
+    «кто тут главный» в структуре больше нет.
+    """
     _login(client)
     with app.app_context():
         # уникальные названия — чтобы не пересечься с демо-данными
         president = _make_employee(app, "Первый", "Иерархия-верх")
-        _make_employee(app, "Второй", "Иерархия-низ", president)
+        chief = _make_employee(app, "Второй", "Иерархия-низ", president)
         dept = Department.query.filter_by(name="Иерархия-низ").first()
         parent = Department.query.filter_by(name="Иерархия-верх").first()
         dept.parent_id = parent.id
+        db.session.add(DepartmentLead(department_id=parent.id, employee_id=president.id,
+                                      is_primary=True))
+        db.session.add(DepartmentLead(department_id=dept.id, employee_id=chief.id,
+                                      is_primary=True))
         db.session.commit()
+        clear_structure_cache()
 
     res = client.get("/api/structure")
     assert res.status_code == 200

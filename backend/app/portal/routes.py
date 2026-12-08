@@ -14,8 +14,13 @@ from app.services.document_text_index import content_snippet
 from app.services.permission_service import require_capability
 from app.extensions import db
 from app.models import (Announcement, AnnouncementRead, CorrespondenceRecord,
-                        Department, Duty, Employee, PolicyDocument, Position)
+                        Department, DepartmentLead, Duty, Employee, PolicyDocument,
+                        Position)
+from app.org import rules
+from app.org.snapshot import get_structure_snapshot
+from app.org.state import bump_structure_version
 from app.portal import portal_bp
+from app.settings.routes import get_setting
 from app.table_query import (
     apply_page, natural_number_key, parse_page, parse_per_page, parse_sort,
 )
@@ -579,12 +584,22 @@ def _resolve_position(name: str):
     return position
 
 
-def _apply_employee_fields(e: Employee, data: dict) -> str | None:
-    """Заполняет поля из payload; возвращает текст ошибки или None."""
+def _manager_map() -> dict[int, int | None]:
+    """Текущее подчинение: ``{сотрудник: руководитель}`` — для проверки циклов."""
+    rows = db.session.query(Employee.id, Employee.manager_id).all()
+    return {row[0]: row[1] for row in rows}
+
+
+def _apply_employee_fields(e: Employee, data: dict):
+    """Заполняет поля из payload.
+
+    Возвращает ``None`` или пару ``(текст ошибки, код ответа)``: цикл
+    подчинения — это 409, остальное — 400.
+    """
     if "fullName" in data:
         full_name = normalize_text(data.get("fullName"))
         if not full_name or len(full_name) > 160:
-            return "ФИО: от 1 до 160 символов"
+            return "ФИО: от 1 до 160 символов", 400
         e.full_name = full_name
     if "department" in data:
         dept_name = normalize_text(data.get("department"))
@@ -593,14 +608,14 @@ def _apply_employee_fields(e: Employee, data: dict) -> str | None:
             department = next((d for d in Department.query.all()
                                if normalize_text(d.name).lower() == dept_name.lower()), None)
             if department is None:
-                return f"Подразделение «{dept_name}» не найдено"
+                return f"Подразделение «{dept_name}» не найдено", 400
             e.department_id = department.id
     if "position" in data:
         pos_name = normalize_text(data.get("position"))
         e.position_id = None
         if pos_name:
             if len(pos_name) > 160:
-                return "Должность: не длиннее 160 символов"
+                return "Должность: не длиннее 160 символов", 400
             e.position_id = _resolve_position(pos_name).id
     for field, column, limit in (("email", "email", 160), ("phone", "phone", 48),
                                  ("phoneExt", "phone_ext", 16), ("telegram", "telegram", 64),
@@ -608,7 +623,7 @@ def _apply_employee_fields(e: Employee, data: dict) -> str | None:
         if field in data:
             value = normalize_text(data.get(field))
             if len(value) > limit:
-                return f"{field}: не длиннее {limit} символов"
+                return f"{field}: не длиннее {limit} символов", 400
             setattr(e, column, value or None)
     if "birthDate" in data:
         raw = (data.get("birthDate") or "").strip()
@@ -618,7 +633,7 @@ def _apply_employee_fields(e: Employee, data: dict) -> str | None:
             try:
                 e.birth_date = dt.date.fromisoformat(raw[:10])
             except ValueError:
-                return "Дата рождения: ГГГГ-ММ-ДД"
+                return "Дата рождения: ГГГГ-ММ-ДД", 400
     if "isActive" in data:
         e.is_active = bool(data.get("isActive"))
     if "managerId" in data:
@@ -629,13 +644,42 @@ def _apply_employee_fields(e: Employee, data: dict) -> str | None:
             try:
                 manager_id = int(raw)
             except (TypeError, ValueError):
-                return "Руководитель: некорректный идентификатор"
+                return "Руководитель: некорректный идентификатор", 400
             if manager_id == e.id:
-                return "Сотрудник не может быть руководителем самого себя"
+                return "Сотрудник не может быть руководителем самого себя", 400
             if db.session.get(Employee, manager_id) is None:
-                return "Руководитель не найден"
+                return "Руководитель не найден", 400
+            # руководитель не может оказаться в цепочке подчинения самого
+            # сотрудника — иначе подчинение замкнётся
+            if rules.has_reporting_cycle(e.id, manager_id, _manager_map()):
+                return ("Нельзя назначить руководителем сотрудника, который "
+                        "подчиняется самому сотруднику"), 409
             e.manager_id = manager_id
     return None
+
+
+def _employee_snapshot(e: Employee) -> dict:
+    """Значения полей сотрудника — для журнала аудита."""
+    return {
+        "fullName": e.full_name,
+        "departmentId": e.department_id,
+        "positionId": e.position_id,
+        "managerId": e.manager_id,
+        "email": e.email,
+        "phone": e.phone,
+        "phoneExt": e.phone_ext,
+        "telegram": e.telegram,
+        "workMode": e.work_mode,
+        "location": e.location,
+        "birthDate": e.birth_date.isoformat() if e.birth_date else None,
+        "isActive": bool(e.is_active),
+    }
+
+
+def _employee_changes(before: dict, after: dict) -> dict:
+    """Что именно изменилось: ``{поле: {from: было, to: стало}}``."""
+    return {key: {"from": before.get(key), "to": after.get(key)}
+            for key in before if before.get(key) != after.get(key)}
 
 
 @portal_bp.route("/employees", methods=["POST"])
@@ -647,10 +691,11 @@ def create_employee():
     e = Employee(full_name=normalize_text(data["fullName"])[:160])
     error = _apply_employee_fields(e, data)
     if error:
-        return jsonify(error="invalid_request", message=error), 400
+        return jsonify(error="invalid_request", message=error[0]), error[1]
     db.session.add(e)
+    bump_structure_version()
     db.session.commit()
-    audit.log("employee.created", "employee", e.id)
+    audit.log("employee.created", "employee", e.id, details=_employee_snapshot(e))
     return jsonify(_employee_payload(e)), 201
 
 
@@ -661,11 +706,19 @@ def update_employee(employee_id):
     if e is None:
         return jsonify(error="not_found", message="Сотрудник не найден"), 404
     data = request.get_json(silent=True) or {}
+    before = _employee_snapshot(e)
     error = _apply_employee_fields(e, data)
     if error:
-        return jsonify(error="invalid_request", message=error), 400
+        return jsonify(error="invalid_request", message=error[0]), error[1]
+    after = _employee_snapshot(e)
+    bump_structure_version()
     db.session.commit()
-    audit.log("employee.updated", "employee", e.id)
+    changes = _employee_changes(before, after)
+    audit.log("employee.updated", "employee", e.id, details=changes)
+    if "managerId" in changes:
+        audit.log("employee.manager_changed", "employee", e.id,
+                  details={"oldManagerId": before.get("managerId"),
+                           "newManagerId": after.get("managerId")})
     return jsonify(_employee_payload(e))
 
 
@@ -697,7 +750,7 @@ def upload_employee_photo(employee_id):
             os.remove(old)
     e.photo_file = name
     db.session.commit()
-    audit.log("employee.photo", "employee", e.id)
+    audit.log("employee.photo", "employee", e.id, details={"fileName": name})
     return jsonify(photoUrl=f"/api/photos/{e.id}.jpg"), 201
 
 
@@ -714,9 +767,11 @@ def delete_employee(employee_id):
         old = os.path.join(current_app.config["PHOTOS_DIR"], e.photo_file)
         if os.path.isfile(old):
             os.remove(old)
+    details = _employee_snapshot(e)
     db.session.delete(e)
+    bump_structure_version()
     db.session.commit()
-    audit.log("employee.deleted", "employee", employee_id)
+    audit.log("employee.deleted", "employee", employee_id, details=details)
     return "", 204
 
 
@@ -1014,59 +1069,32 @@ def work_format_of(work_mode: str | None) -> str:
 @portal_bp.route("/structure", methods=["GET"])
 @login_required
 def company_structure():
-    """Дерево структуры компании (фаза «из todo-planner»): службы и отделы
-    с прямыми и суммарными счётчиками сотрудников.
+    """Дерево структуры компании: службы и отделы с прямыми и суммарными
+    счётчиками сотрудников.
 
-    Иерархия отделов восстановлена из поля «Руководитель» карточек DocLib3:
-    отдел вкладывается в отдел своего руководителя.
+    Ответ собирается из снимка структуры (``app.org.snapshot``): снимок
+    пересобирается только когда изменилась версия структуры, поэтому
+    страница не делает десятки запросов на каждое открытие.
+
+    Руководитель отдела берётся из назначений (``department_leads``):
+    основной (``is_primary``) показывается в поле ``lead`` как раньше, все
+    назначения — в поле ``leads``.
     """
-    departments = Department.query.all()
-    employees = Employee.query.filter_by(is_active=True).all()
-    direct: dict[int, int] = {}
-    # число подчинённых каждого сотрудника внутри своего отдела — по нему
-    # определяется руководитель отдела
-    subs_in_dept: dict[int, int] = {}
-    for e in employees:
-        if e.department_id:
-            direct[e.department_id] = direct.get(e.department_id, 0) + 1
-            manager = e.manager
-            if manager is not None and manager.department_id == e.department_id:
-                subs_in_dept[manager.id] = subs_in_dept.get(manager.id, 0) + 1
-
-    # руководитель отдела — сотрудник, чьи подчинённые работают в этом
-    # отделе (у него нет руководителя внутри отдела)
-    leads: dict[int, Employee] = {}
-    for e in employees:
-        if not e.department_id:
-            continue
-        manager = e.manager
-        if manager is not None and manager.department_id == e.department_id:
-            continue
-        current = leads.get(e.department_id)
-        if current is None or _lead_rank(e, subs_in_dept) < _lead_rank(current, subs_in_dept):
-            leads[e.department_id] = e
-
-    def node(d: Department) -> dict:
-        kids = [node(c) for c in sorted(d.children, key=lambda c: c.name)]
-        total = direct.get(d.id, 0) + sum(k["totalCount"] for k in kids)
-        lead = leads.get(d.id)
-        return {"id": d.id, "name": d.name,
-                "description": d.description or "",
-                "directCount": direct.get(d.id, 0), "totalCount": total,
-                "lead": {"id": lead.id, "fullName": lead.full_name,
-                         "position": lead.position.name if lead.position else None}
-                if lead else None,
-                "children": kids}
-
-    roots = [node(d) for d in departments if d.parent_id is None]
-    roots.sort(key=lambda n: -n["totalCount"])
+    snapshot = get_structure_snapshot()
     positions_count = Position.query.count()
-    return jsonify(items=roots, positions=positions_count)
+    # предел глубины берём из настроек на каждый запрос: он не входит в
+    # отпечаток структуры, а администратор может поменять его в любой момент
+    from app.settings.routes import get_setting
 
-
-def _lead_rank(e: Employee, subs_in_dept: dict[int, int]) -> tuple:
-    """Порядок выбора руководителя отдела: больше подчинённых — лучше."""
-    return (-subs_in_dept.get(e.id, 0), -e.subordinates.count(), e.full_name)
+    try:
+        max_depth = int(get_setting("org_max_depth", "10") or 10)
+    except (TypeError, ValueError):
+        max_depth = 10
+    return jsonify(items=snapshot["items"], positions=positions_count,
+                   version=snapshot.get("version"),
+                   fingerprint=snapshot.get("fingerprint"),
+                   depth=snapshot.get("depth"),
+                   maxDepth=max_depth)
 
 
 @portal_bp.route("/directories", methods=["GET"])
@@ -1102,6 +1130,64 @@ def directories():
 
 # --- Структура компании: CRUD отделов и должностей (org.manage) ---
 
+def _org_max_depth() -> int:
+    """Предельная глубина дерева отделов (настройка org_max_depth)."""
+    raw = get_setting("org_max_depth", str(rules.DEFAULT_MAX_DEPTH))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return rules.DEFAULT_MAX_DEPTH
+    return max(rules.MIN_MAX_DEPTH, min(rules.MAX_MAX_DEPTH, value))
+
+
+def _department_maps() -> tuple[dict, dict]:
+    """Справочники отделов для правил: ``{отдел: отдел}`` и ``{отдел: родитель}``."""
+    departments = Department.query.all()
+    by_id = {d.id: d for d in departments}
+    parents = {d.id: d.parent_id for d in departments}
+    return by_id, parents
+
+
+def _department_kind(data, current: str | None = None) -> tuple[str | None, str | None]:
+    """Проверка типа отдела: строка до 32 символов."""
+    if "kind" not in data:
+        return current, None
+    value = data.get("kind")
+    if value is None:
+        return "department", None
+    if not isinstance(value, str):
+        return None, "Тип отдела: строка"
+    value = value.strip()
+    if len(value) > rules.DEPARTMENT_KIND_MAX:
+        return None, f"Тип отдела: не длиннее {rules.DEPARTMENT_KIND_MAX} символов"
+    return value or "department", None
+
+
+def _department_sort_order(data, current: int | None = None) -> tuple[int | None, str | None]:
+    """Проверка порядка сортировки отдела: целое число."""
+    if "sortOrder" not in data:
+        return current, None
+    value = data.get("sortOrder")
+    if value is None:
+        return 100, None
+    try:
+        return int(value), None
+    except (TypeError, ValueError):
+        return None, "Порядок сортировки: целое число"
+
+
+def _department_reports_to_none(data, current: bool = False) -> tuple[bool | None, str | None]:
+    """Проверка признака «никому не подчиняется»."""
+    if "reportsToNone" not in data:
+        return current, None
+    value = data.get("reportsToNone")
+    if value is None:
+        return False, None
+    if not isinstance(value, bool):
+        return None, "Признак «никому не подчиняется»: true или false"
+    return value, None
+
+
 @portal_bp.route("/departments", methods=["POST"])
 @require_capability("org.manage")
 def create_department():
@@ -1112,21 +1198,50 @@ def create_department():
         return jsonify(error="invalid_request", message="Название отдела обязательно"), 400
     if Department.query.filter_by(name=name).first() is not None:
         return jsonify(error="invalid_request", message="Отдел с таким названием уже есть"), 400
+    kind, kind_error = _department_kind(data, "department")
+    if kind_error:
+        return jsonify(error="invalid_request", message=kind_error), 400
+    sort_order, sort_error = _department_sort_order(data, 100)
+    if sort_error:
+        return jsonify(error="invalid_request", message=sort_error), 400
+    reports_to_none, reports_error = _department_reports_to_none(data, False)
+    if reports_error:
+        return jsonify(error="invalid_request", message=reports_error), 400
+
     parent_id = data.get("parentId")
     if parent_id is not None:
-        parent = db.session.get(Department, int(parent_id))
-        if parent is None or parent.id and _dept_cycle(parent, name):
+        try:
+            parent_id = int(parent_id)
+        except (TypeError, ValueError):
             return jsonify(error="invalid_request", message="Родительский отдел не найден"), 400
+        parent = db.session.get(Department, parent_id)
+        if parent is None:
+            return jsonify(error="invalid_request", message="Родительский отдел не найден"), 400
+
+    _by_id, parents = _department_maps()
+    depth = rules.max_depth_after_insert(parent_id, parents)
+    limit = _org_max_depth()
+    if depth > limit:
+        return jsonify(error="invalid_request",
+                       message=f"Глубина структуры превысит предел {limit}: "
+                               f"новый отдел окажется на уровне {depth}"), 409
+
     d = Department(name=name[:160], description=(data.get("description") or "").strip(),
-                   parent_id=parent_id)
+                   parent_id=parent_id, kind=kind, sort_order=sort_order,
+                   reports_to_none=reports_to_none)
     db.session.add(d)
+    db.session.flush()
+    if rules.has_department_cycle(d.id, parent_id, _by_id):
+        db.session.rollback()
+        return jsonify(error="invalid_request",
+                       message="Отдел не может быть вложен в себя или свой отдел"), 409
+    bump_structure_version()
     db.session.commit()
+    audit.log("department.created", "department", d.id,
+              details={"name": d.name, "kind": d.kind, "sortOrder": d.sort_order,
+                       "reportsToNone": bool(d.reports_to_none),
+                       "parentId": d.parent_id})
     return jsonify(id=d.id, name=d.name), 201
-
-
-def _dept_cycle(parent: Department, _child_name: str) -> bool:
-    """Защита от циклов при переименованиях не нужна (создаём новый узел)."""
-    return False
 
 
 @portal_bp.route("/departments/<int:dept_id>", methods=["PATCH"])
@@ -1137,6 +1252,9 @@ def update_department(dept_id):
     if d is None:
         return jsonify(error="not_found", message="Отдел не найден"), 404
     data = request.get_json(silent=True) or {}
+    before = {"name": d.name, "description": d.description or "", "parentId": d.parent_id,
+              "kind": d.kind, "sortOrder": d.sort_order,
+              "reportsToNone": bool(d.reports_to_none)}
     if "name" in data:
         name = (data.get("name") or "").strip()
         if not name:
@@ -1144,21 +1262,54 @@ def update_department(dept_id):
         d.name = normalize_text(name)[:160]
     if "description" in data:
         d.description = normalize_text(data.get("description"))
+    kind, kind_error = _department_kind(data, d.kind)
+    if kind_error:
+        return jsonify(error="invalid_request", message=kind_error), 400
+    d.kind = kind
+    sort_order, sort_error = _department_sort_order(data, d.sort_order)
+    if sort_error:
+        return jsonify(error="invalid_request", message=sort_error), 400
+    d.sort_order = sort_order
+    reports_to_none, reports_error = _department_reports_to_none(data, bool(d.reports_to_none))
+    if reports_error:
+        return jsonify(error="invalid_request", message=reports_error), 400
+    d.reports_to_none = reports_to_none
+
+    new_parent_id = d.parent_id
     if "parentId" in data:
         raw = data.get("parentId")
         if raw in (None, "", 0):
-            d.parent_id = None
+            new_parent_id = None
         else:
-            candidate = db.session.get(Department, int(raw))
-            # цикл: новый родитель не должен быть сам узлом или его потомком
-            node = candidate
-            while node is not None:
-                if node.id == d.id:
-                    return jsonify(error="invalid_request",
-                                   message="Отдел не может быть вложен в себя или свой отдел"), 400
-                node = node.parent
-            d.parent_id = candidate.id
+            try:
+                new_parent_id = int(raw)
+            except (TypeError, ValueError):
+                return jsonify(error="invalid_request",
+                               message="Родительский отдел не найден"), 400
+            candidate = db.session.get(Department, new_parent_id)
+            if candidate is None:
+                return jsonify(error="invalid_request",
+                               message="Родительский отдел не найден"), 400
+
+    by_id, parents = _department_maps()
+    if rules.has_department_cycle(d.id, new_parent_id, by_id):
+        return jsonify(error="invalid_request",
+                       message="Отдел не может быть вложен в себя или свой отдел"), 409
+    depth = rules.max_depth_after_move(d.id, new_parent_id, parents)
+    limit = _org_max_depth()
+    if depth is not None and depth > limit:
+        return jsonify(error="invalid_request",
+                       message=f"Глубина структуры превысит предел {limit}: "
+                               f"после переноса она станет {depth}"), 409
+    d.parent_id = new_parent_id
+    bump_structure_version()
     db.session.commit()
+    after = {"name": d.name, "description": d.description or "", "parentId": d.parent_id,
+             "kind": d.kind, "sortOrder": d.sort_order,
+             "reportsToNone": bool(d.reports_to_none)}
+    audit.log("department.updated", "department", d.id,
+              details={"before": before, "after": after,
+                       "changed": [key for key in before if before[key] != after[key]]})
     return "", 204
 
 
@@ -1172,8 +1323,98 @@ def delete_department(dept_id):
     if d.employees:
         return jsonify(error="invalid_request",
                        message=f"В отделе {len(d.employees)} сотрудников — сначала перенесите их"), 400
+    details = {"name": d.name, "kind": d.kind, "sortOrder": d.sort_order,
+               "reportsToNone": bool(d.reports_to_none), "parentId": d.parent_id}
     db.session.delete(d)
+    bump_structure_version()
     db.session.commit()
+    audit.log("department.deleted", "department", dept_id, details=details)
+    return "", 204
+
+
+# --- Руководители отделов (релиз 1.8.0) ---
+
+@portal_bp.route("/departments/<int:dept_id>/leads", methods=["GET"])
+@require_capability("org.manage")
+def list_department_leads(dept_id):
+    """Назначения руководителей отдела."""
+    d = db.session.get(Department, dept_id)
+    if d is None:
+        return jsonify(error="not_found", message="Отдел не найден"), 404
+    items = []
+    for assignment in DepartmentLead.query.filter_by(department_id=d.id).all():
+        employee = db.session.get(Employee, assignment.employee_id)
+        items.append({
+            "id": assignment.id,
+            "employeeId": assignment.employee_id,
+            "fullName": employee.full_name if employee else "",
+            "position": employee.position.name if employee and employee.position else None,
+            "isPrimary": bool(assignment.is_primary),
+            "createdAt": assignment.created_at.isoformat() if assignment.created_at else None,
+        })
+    items.sort(key=lambda item: (not item["isPrimary"], item["fullName"], item["id"]))
+    return jsonify(items=items)
+
+
+@portal_bp.route("/departments/<int:dept_id>/leads", methods=["POST"])
+@require_capability("org.manage")
+def assign_department_lead(dept_id):
+    """Назначить руководителя отдела.
+
+    Руководитель может работать в другом отделе — так уже есть в данных.
+    Основной руководитель у отдела один: новый основной снимает признак
+    с остальных назначений.
+    """
+    d = db.session.get(Department, dept_id)
+    if d is None:
+        return jsonify(error="not_found", message="Отдел не найден"), 404
+    data = request.get_json(silent=True) or {}
+    raw = data.get("employeeId")
+    try:
+        employee_id = int(raw)
+    except (TypeError, ValueError):
+        return jsonify(error="invalid_request", message="Сотрудник не указан"), 400
+    employee = db.session.get(Employee, employee_id)
+    if employee is None:
+        return jsonify(error="not_found", message="Сотрудник не найден"), 404
+    is_primary = bool(data.get("isPrimary"))
+
+    existing = DepartmentLead.query.filter_by(department_id=d.id,
+                                              employee_id=employee_id).first()
+    if existing is not None:
+        return jsonify(error="invalid_request",
+                       message="Этот сотрудник уже назначен руководителем отдела"), 409
+    if is_primary:
+        for other in DepartmentLead.query.filter_by(department_id=d.id).all():
+            if other.is_primary:
+                other.is_primary = False
+    assignment = DepartmentLead(department_id=d.id, employee_id=employee_id,
+                                 is_primary=is_primary, created_by=audit.actor_login())
+    db.session.add(assignment)
+    bump_structure_version()
+    db.session.commit()
+    audit.log("department.lead_assigned", "department", d.id,
+              details={"employeeId": employee_id, "isPrimary": is_primary})
+    return jsonify(id=assignment.id, employeeId=employee_id,
+                   isPrimary=is_primary), 201
+
+
+@portal_bp.route("/departments/<int:dept_id>/leads/<int:employee_id>", methods=["DELETE"])
+@require_capability("org.manage")
+def remove_department_lead(dept_id, employee_id):
+    """Снять назначение руководителя отдела."""
+    d = db.session.get(Department, dept_id)
+    if d is None:
+        return jsonify(error="not_found", message="Отдел не найден"), 404
+    assignment = DepartmentLead.query.filter_by(department_id=d.id,
+                                                 employee_id=employee_id).first()
+    if assignment is None:
+        return jsonify(error="not_found", message="Назначение не найдено"), 404
+    db.session.delete(assignment)
+    bump_structure_version()
+    db.session.commit()
+    audit.log("department.lead_removed", "department", d.id,
+              details={"employeeId": employee_id, "isPrimary": bool(assignment.is_primary)})
     return "", 204
 
 

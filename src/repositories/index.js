@@ -8,7 +8,7 @@ import { http, refreshCsrfToken } from './http/apiClient'
 import { buildApiUrl, resolveApiBaseUrl } from '../config/apiBaseUrl'
 import {
   mockAnnouncements, mockCounterparties, mockDirectories, mockDocuments, mockDuties, mockEmployees,
-  mockInfrastructure, mockMedia, mockPolicies, mockSoftware, mockStands, mockUser,
+  mockInfrastructure, mockMedia, mockPolicies, mockSoftware, mockStands, mockStructure, mockUser,
 } from './mock/mockData'
 import {
   mockSyncConflicts, mockSyncReconcile, mockSyncRequestRun, mockSyncResolveConflict,
@@ -89,11 +89,66 @@ function nextMockId(items) {
   return items.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1
 }
 
-/** Ошибка mock-режима в том же формате, что отдаёт сервер: {error, message}. */
-function mockError(code, message) {
+/**
+ * Ошибка mock-режима в том же формате, что отдаёт сервер: {error, message}.
+ * status — код ответа (например, 409 для конфликта), чтобы клиент реагировал
+ * на конфликт так же, как на сервере.
+ */
+function mockError(code, message, status) {
   const error = new Error(message)
   error.payload = { error: code, message }
+  if (status) error.status = status
   return error
+}
+
+/**
+ * Рабочая копия структуры mock-режима: отделы и назначения руководителей
+ * меняются в пределах сессии, как и остальные mock-реестры.
+ */
+const mockStructureState = {
+  departments: mockStructure.departments.map((d) => ({ ...d })),
+  leads: mockStructure.leads.map((l) => ({ ...l })),
+}
+
+/**
+ * Собрать дерево отделов mock-режима: сортировка по (sortOrder, name) на
+ * каждом уровне — как на сервере; клиент это дерево не пересортировывает.
+ */
+function mockStructureTree() {
+  const build = (parentId) => mockStructureState.departments
+    .filter((d) => (d.parentId ?? null) === parentId)
+    .sort((a, b) => (a.sortOrder - b.sortOrder) || a.name.localeCompare(b.name, 'ru'))
+    .map((d) => {
+      const children = build(d.id)
+      const leads = mockStructureState.leads
+        .filter((l) => l.departmentId === d.id)
+        .map((l) => ({
+          id: l.employeeId,
+          employeeId: l.employeeId,
+          fullName: l.fullName,
+          position: l.position,
+          isPrimary: l.isPrimary,
+        }))
+      const primary = leads.find((l) => l.isPrimary) || null
+      return {
+        id: d.id,
+        name: d.name,
+        description: d.description || '',
+        kind: d.kind || 'department',
+        sortOrder: d.sortOrder ?? 100,
+        reportsToNone: !!d.reportsToNone,
+        directCount: d.directCount || 0,
+        totalCount: (d.directCount || 0) + children.reduce((sum, c) => sum + c.totalCount, 0),
+        directReports: d.directReports || 0,
+        staffWithoutLead: d.staffWithoutLead || 0,
+        lead: primary
+          ? { id: primary.id, fullName: primary.fullName, position: primary.position }
+          : null,
+        leads,
+        children,
+      }
+    })
+  return build(null)
 }
 
 /** Поиск подстроки по перечисленным полям записи. */
@@ -164,7 +219,114 @@ const mockRepo = {
   },
   async structure() {
     await delay()
-    return { items: [], positions: 0 }
+    return {
+      items: mockStructureTree(),
+      positions: mockDirectories.positions.length,
+      version: mockStructure.version,
+      fingerprint: mockStructure.fingerprint,
+      depth: mockStructure.depth,
+      maxDepth: mockStructure.maxDepth,
+    }
+  },
+  /** Назначения руководителей отдела (mock-режим). */
+  async departmentLeads(deptId) {
+    await delay()
+    const items = mockStructureState.leads
+      .filter((l) => l.departmentId === Number(deptId))
+      .map((l) => ({ ...l, createdAt: l.createdAt || null }))
+    return { items }
+  },
+  /** Назначить руководителя отдела (mock-режим). */
+  async assignDepartmentLead(deptId, payload = {}) {
+    await delay()
+    const employeeId = Number(payload.employeeId)
+    if (!employeeId) throw mockError('invalid_request', 'Сотрудник не указан')
+    const existing = mockStructureState.leads
+      .find((l) => l.departmentId === Number(deptId) && l.employeeId === employeeId)
+    if (existing) {
+      throw mockError('invalid_request', 'Этот сотрудник уже назначен руководителем отдела', 409)
+    }
+    const employee = mockEmployees.find((e) => e.id === employeeId)
+    if (!employee) throw mockError('not_found', 'Сотрудник не найден', 404)
+    const isPrimary = !!payload.isPrimary
+    if (isPrimary) {
+      for (const l of mockStructureState.leads) {
+        if (l.departmentId === Number(deptId)) l.isPrimary = false
+      }
+    }
+    const item = {
+      id: nextMockId(mockStructureState.leads),
+      departmentId: Number(deptId),
+      employeeId,
+      fullName: employee.fullName,
+      position: employee.position,
+      isPrimary,
+      createdAt: new Date().toISOString(),
+    }
+    mockStructureState.leads.push(item)
+    return { id: item.id, employeeId, isPrimary }
+  },
+  /** Снять назначение руководителя отдела (mock-режим). */
+  async removeDepartmentLead(deptId, employeeId) {
+    await delay()
+    const index = mockStructureState.leads.findIndex(
+      (l) => l.departmentId === Number(deptId) && l.employeeId === Number(employeeId),
+    )
+    if (index < 0) throw mockError('not_found', 'Назначение не найдено')
+    mockStructureState.leads.splice(index, 1)
+    return null
+  },
+  /** Создать отдел (mock-режим) — принимает поля v1.8.0. */
+  async createDepartment(payload = {}) {
+    await delay()
+    const name = String(payload.name || '').trim()
+    if (!name) throw mockError('invalid_request', 'Название отдела обязательно')
+    if (mockStructureState.departments.some((d) => d.name === name)) {
+      throw mockError('invalid_request', 'Отдел с таким названием уже есть')
+    }
+    const item = {
+      id: nextMockId(mockStructureState.departments),
+      name,
+      description: String(payload.description || ''),
+      kind: String(payload.kind || 'department').slice(0, 32),
+      sortOrder: Number(payload.sortOrder ?? 100),
+      parentId: payload.parentId ?? null,
+      reportsToNone: !!payload.reportsToNone,
+      directCount: 0,
+      totalCount: 0,
+      directReports: 0,
+      staffWithoutLead: 0,
+    }
+    mockStructureState.departments.push(item)
+    return { id: item.id, name: item.name }
+  },
+  /** Изменить отдел (mock-режим) — принимает поля v1.8.0. */
+  async updateDepartment(id, payload = {}) {
+    await delay()
+    const item = mockStructureState.departments.find((d) => d.id === Number(id))
+    if (!item) throw mockError('not_found', 'Отдел не найден')
+    if (payload.name != null) {
+      const name = String(payload.name).trim()
+      if (!name) throw mockError('invalid_request', 'Название не может быть пустым')
+      if (mockStructureState.departments.some((d) => d.name === name && d.id !== item.id)) {
+        throw mockError('invalid_request', 'Отдел с таким названием уже есть')
+      }
+      item.name = name
+    }
+    if (payload.description != null) item.description = String(payload.description)
+    if (payload.kind != null) item.kind = String(payload.kind).slice(0, 32)
+    if (payload.sortOrder != null) item.sortOrder = Number(payload.sortOrder)
+    if (payload.parentId !== undefined) item.parentId = payload.parentId ?? null
+    if (payload.reportsToNone !== undefined) item.reportsToNone = !!payload.reportsToNone
+    return { id: item.id }
+  },
+  /** Удалить отдел (mock-режим). */
+  async deleteDepartment(id) {
+    await delay()
+    const index = mockStructureState.departments.findIndex((d) => d.id === Number(id))
+    if (index < 0) throw mockError('not_found', 'Отдел не найден')
+    mockStructureState.departments.splice(index, 1)
+    return null
   },
   async dashboard() {
     await delay()
@@ -445,7 +607,14 @@ const mockRepo = {
   },
   async directories() {
     await delay()
-    return mockDirectories
+    return {
+      ...mockDirectories,
+      // Отделы — из рабочей копии структуры: правки из админки видны сразу.
+      departments: mockStructureState.departments.map((d) => ({
+        id: d.id, name: d.name, description: d.description, parentId: d.parentId ?? null,
+        kind: d.kind, sortOrder: d.sortOrder, reportsToNone: !!d.reportsToNone,
+      })),
+    }
   },
   async documents(params = {}) {
     await delay()
@@ -580,7 +749,7 @@ const mockRepo = {
     await delay()
     return {
       status: 'ok',
-      version: '1.7.1',
+      version: '1.8.0',
       checks: [
         { name: 'database', ok: true, detail: 'База данных отвечает' },
         { name: 'database_response_time', ok: true, detail: '0 мс (порог 1000 мс)' },
@@ -730,6 +899,13 @@ const httpRepo = {
   createDepartment: (payload) => http.post('/departments', payload),
   updateDepartment: (id, payload) => http.patch(`/departments/${id}`, payload),
   deleteDepartment: (id) => http.delete(`/departments/${id}`),
+  // --- v1.8.0: назначения руководителей отдела ---
+  /** Назначения руководителей отдела: [{id, employeeId, fullName, position, isPrimary, createdAt}]. */
+  departmentLeads: (deptId) => http.get(`/departments/${deptId}/leads`),
+  /** Назначить руководителя: {employeeId, isPrimary} → 201. */
+  assignDepartmentLead: (deptId, payload) => http.post(`/departments/${deptId}/leads`, payload),
+  /** Снять назначение руководителя → 204. */
+  removeDepartmentLead: (deptId, employeeId) => http.delete(`/departments/${deptId}/leads/${employeeId}`),
   createPosition: (payload) => http.post('/positions', payload),
   deletePosition: (id) => http.delete(`/positions/${id}`),
   correspondence: (params) => http.get('/correspondence', params),

@@ -189,7 +189,15 @@ class IntegrationKey(db.Model):
 
 
 class Department(db.Model):
-    """Отделы компании (на портале: список «Отделы компании (HR)»)."""
+    """Отделы компании (на портале: список «Отделы компании (HR)»).
+
+    Релиз 1.8.0 добавил три поля структуры:
+      * ``kind`` — свободная строка типа отдела (словарь типов появится
+        в v1.9.0; пока любая строка до 32 символов);
+      * ``sort_order`` — порядок отделов внутри родителя;
+      * ``reports_to_none`` — отдел обрывает цепочку подчинения: его
+        руководитель не подчиняется выше (первое лицо компании).
+    """
 
     __tablename__ = "departments"
 
@@ -197,11 +205,64 @@ class Department(db.Model):
     name = db.Column(db.String(160), nullable=False, unique=True)
     description = db.Column(db.Text, default="")
     parent_id = db.Column(db.Integer, db.ForeignKey("departments.id"))
+    kind = db.Column(db.String(32), nullable=False, default="department",
+                     server_default="department")
+    sort_order = db.Column(db.Integer, nullable=False, default=100, server_default="100")
+    reports_to_none = db.Column(db.Boolean, nullable=False, default=False,
+                                server_default=db.false())
 
     employees = db.relationship("Employee", back_populates="department")
     children = db.relationship("Department", back_populates="parent",
                                cascade="all, delete-orphan")
     parent = db.relationship("Department", back_populates="children", remote_side=[id])
+    # назначения руководителей отдела (релиз 1.8.0)
+    leads = db.relationship("DepartmentLead", back_populates="department",
+                            cascade="all, delete-orphan")
+
+
+class DepartmentLead(db.Model):
+    """Назначение руководителя отдела (релиз 1.8.0).
+
+    До 1.8.0 руководитель отдела определялся эвристикой по карточкам
+    сотрудников; теперь он назначается явно. Основной руководитель отдела
+    — тот, у кого ``is_primary``; он же становится руководителем отдела
+    в дереве структуры.
+    """
+
+    __tablename__ = "department_leads"
+
+    id = db.Column(db.Integer, primary_key=True)
+    department_id = db.Column(db.Integer, db.ForeignKey("departments.id", ondelete="CASCADE"),
+                              nullable=False, index=True)
+    employee_id = db.Column(db.Integer, db.ForeignKey("employees.id", ondelete="CASCADE"),
+                            nullable=False, index=True)
+    is_primary = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    created_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow)
+    created_by = db.Column(db.String(80))
+
+    department = db.relationship("Department", back_populates="leads")
+    employee = db.relationship("Employee", back_populates="lead_assignments")
+
+    __table_args__ = (
+        db.UniqueConstraint("department_id", "employee_id", name="uq_department_lead"),
+    )
+
+
+class OrgStructureState(db.Model):
+    """Состояние структуры компании (релиз 1.8.0).
+
+    Всегда одна строка (id = 1). ``version`` растёт при каждом изменении
+    структуры — по нему снимок структуры понимает, что его пора пересобрать;
+    ``fingerprint`` — отпечаток последнего собранного снимка.
+    """
+
+    __tablename__ = "org_structure_state"
+
+    id = db.Column(db.Integer, primary_key=True)
+    version = db.Column(db.Integer, nullable=False, default=1, server_default="1")
+    fingerprint = db.Column(db.String(64))
+    updated_at = db.Column(db.DateTime, nullable=False, default=dt.datetime.utcnow,
+                           onupdate=dt.datetime.utcnow)
 
 
 class Position(db.Model):
@@ -281,6 +342,10 @@ class Employee(db.Model):
     department = db.relationship("Department", back_populates="employees")
     position = db.relationship("Position", back_populates="employees")
     user = db.relationship("User", back_populates="employee")
+    # назначения руководителем (релиз 1.8.0): вместе с сотрудником исчезают
+    # и его назначения — иначе осталась бы запись о несуществующем сотруднике
+    lead_assignments = db.relationship("DepartmentLead", back_populates="employee",
+                                       cascade="all, delete-orphan")
     manager = db.relationship("Employee", remote_side=[id], foreign_keys=[manager_id],
                               backref=db.backref("subordinates", lazy="dynamic"))
 

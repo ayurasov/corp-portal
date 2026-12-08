@@ -33,6 +33,7 @@ async function save() {
       org_name: form.value.org_name,
       home_greeting: form.value.home_greeting,
       announcements_page_size: form.value.announcements_page_size,
+      org_max_depth: form.value.org_max_depth,
       documents_upload_enabled: form.value.documents_upload_enabled === 'true' || form.value.documents_upload_enabled === true,
       ...Object.fromEntries(MODULES.map((m) => [m.key, form.value[m.key] === 'true' || form.value[m.key] === true])),
     })
@@ -72,6 +73,11 @@ async function save() {
     <div class="field">
       <label for="s-pagesize">Извещений на странице</label>
       <input id="s-pagesize" v-model="form.announcements_page_size" class="input" type="number" min="1" max="100" style="max-width: 120px">
+    </div>
+    <div class="field">
+      <label for="s-depth">Глубина структуры</label>
+      <input id="s-depth" v-model="form.org_max_depth" class="input" type="number" min="2" max="30" style="max-width: 120px">
+      <span class="muted" style="font-size: 12px">Сколько уровней вложенности отделов допускается (от 2 до 30)</span>
     </div>
     <label style="display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 18px">
       <input

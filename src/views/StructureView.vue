@@ -2,7 +2,12 @@
 /** Структура компании: дерево подразделений со счётчиками (из todo-planner).
  * Клик по узлу — каталог сотрудников с фильтром; сворачивание узлов запоминается.
  * Кнопка «Изменить структуру» ведёт в администрирование (вкладка «Структура»).
- * Иерархия отделов восстановлена из поля «Руководитель» карточек сотрудников. */
+ * Иерархия отделов восстановлена из поля «Руководитель» карточек сотрудников.
+ *
+ * С v1.8.0 сервер отдаёт в узлах дополнительные поля (leads, directReports,
+ * staffWithoutLead, kind, sortOrder, reportsToNone) и сортирует дерево по
+ * (sortOrder, name) на каждом уровне — клиент это дерево не пересортировывает,
+ * а только передаёт узел в StructureBranch как есть. */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -16,14 +21,17 @@ const router = useRouter()
 const auth = useAuthStore()
 const items = ref([])
 const positions = ref(0)
+/** Предел глубины структуры — приходит с сервера вместе со снимком. */
+const maxDepth = ref(null)
 const loading = ref(true)
 const collapsed = ref(new Set(JSON.parse(localStorage.getItem('cp.structureCollapsed') || '[]')))
 
 onMounted(async () => {
   try {
     const data = await repo.structure()
-    items.value = data.items
+    items.value = data.items || []
     positions.value = data.positions
+    maxDepth.value = data.maxDepth ?? null
   } finally {
     loading.value = false
   }
@@ -80,7 +88,9 @@ function openLead(lead) {
   <div class="view-header">
     <div>
       <h2>Структура компании</h2>
-      <div class="view-subtitle">Службы и отделы: {{ items.length }} верхнего уровня, {{ positions }} должностей в справочнике</div>
+      <div class="view-subtitle">
+        Службы и отделы: {{ items.length }} верхнего уровня, {{ positions }} должностей в справочнике<span v-if="maxDepth != null">, глубина не больше {{ maxDepth }}</span>
+      </div>
     </div>
     <div style="display: flex; gap: 8px; align-items: center">
       <button v-if="branchIds.length" class="btn btn-sm" type="button" @click="allCollapsed ? expandAll() : collapseAll()">

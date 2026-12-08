@@ -25,6 +25,8 @@ DEFAULTS = {
     "module_documents": "true",
     "module_policies": "true",
     "module_duties": "true",
+    # предельная глубина дерева отделов (релиз 1.8.0): уровень корня — 1
+    "org_max_depth": "10",
 }
 
 ENUM_KEYS = {}
@@ -34,6 +36,8 @@ BOOLEAN_KEYS = {
 }
 NON_NEGATIVE_INTEGER_KEYS = {"announcements_page_size", "session_lifetime_hours"}
 STRING_KEYS = {"org_name", "home_greeting"}
+# Параметры со своим диапазоном: {ключ: (минимум, максимум)}.
+RANGED_INTEGER_KEYS = {"org_max_depth": (2, 30)}
 
 
 def get_setting(key: str, default=None) -> str | None:
@@ -88,6 +92,17 @@ def update_settings():
             except (TypeError, ValueError):
                 errors.append(f"{key}: ожидается число")
                 continue
+        elif key in RANGED_INTEGER_KEYS:
+            low, high = RANGED_INTEGER_KEYS[key]
+            try:
+                number = int(value)
+            except (TypeError, ValueError):
+                errors.append(f"{key}: ожидается целое число")
+                continue
+            if not (low <= number <= high):
+                errors.append(f"{key}: допустимое значение от {low} до {high}")
+                continue
+            value = str(number)
         elif key in STRING_KEYS:
             value = str(value)[:200].strip()
             if key == "org_name" and not value:

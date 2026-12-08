@@ -13,7 +13,10 @@
   фото в портале заведено отдельно, активность — настройка учётной записи,
   а руководитель ставится в портале (связь сотрудник → руководитель
   восстанавливается по нескольким проходам, и в журнале изменений она была
-  бы нечитаемой);
+  бы нечитаемой). Если значение руководителя всё же попадает в изменения
+  (например, при разрешении конфликта), оно проверяется на цикл: значение,
+  замыкающее цепочку подчинения, не применяется, а в журнал пишется пропуск
+  с причиной — синхронизация из-за одной строки не падает;
 * ``work_mode`` и ``location`` приходят из другого списка источника
   («Режим работы сотрудников»), поэтому здесь не меняются;
 * отдел и должность записываются в справочники портала: записи, которых в
@@ -37,6 +40,8 @@ import re
 
 from app.extensions import db
 from app.models import Department, Employee, Position
+from app.org import rules
+from app.org.state import bump_structure_version
 from app.sync.conflicts import (diff_fields, is_portal_edited, mark_seen,
                                 mark_synced, pending_conflict)
 from app.sync.types import (ACTION_CONFLICT, ACTION_CREATED, ACTION_ERROR,
@@ -249,6 +254,29 @@ def _summary(values: dict) -> str:
     return f"Сотрудник: {values.get('full_name') or ''}"[:255]
 
 
+def _guard_manager(values: dict, record) -> tuple[dict, str | None]:
+    """Руководитель, замыкающий подчинение, не применяется.
+
+    Возвращает исправленные значения и причину пропуска (или ``None``).
+    Значение руководителя в источнике сейчас не приходит, но проверка
+    нужна: она защищает и путь разрешения конфликтов, где поле могло бы
+    попасть в запись извне.
+    """
+    if "manager_id" not in values:
+        return values, None
+    manager_id = values.get("manager_id")
+    if manager_id is None or record is None:
+        return values, None
+    manager_by_employee = {row[0]: row[1] for row in
+                           db.session.query(Employee.id, Employee.manager_id).all()}
+    if rules.has_reporting_cycle(record.id, manager_id, manager_by_employee):
+        safe = dict(values)
+        safe.pop("manager_id")
+        return safe, ("Руководитель не применён: новое значение замыкает "
+                      "цепочку подчинения")
+    return values, None
+
+
 def apply(spec: SourceSpec, rows: list[dict]) -> ApplyResult:
     """Применить строки источника к записям портала.
 
@@ -275,20 +303,27 @@ def apply(spec: SourceSpec, rows: list[dict]) -> ApplyResult:
             result.add(Change(ACTION_ERROR, source_id=source_id, entity=ENTITY,
                               summary=f"Не удалось разобрать строку источника: {exc}"))
             continue
-        pending = None
+        pending: list[Change] = []
         try:
             # Отдельная точка сохранения на строку: ошибка записи не отменяет
             # уже применённые строки этого же запуска.
             with db.session.begin_nested():
                 record = Employee.query.filter_by(source_id=source_id).first()
+                values, skip_reason = _guard_manager(values, record)
+                if skip_reason:
+                    pending.append(Change(ACTION_SKIPPED, source_id=source_id,
+                                          entity=ENTITY, summary=skip_reason))
                 if record is None:
                     record = Employee(source_id=source_id, **values)
                     db.session.add(record)
                     mark_synced(record)
                     db.session.flush()
-                    pending = Change(ACTION_CREATED, source_id=source_id,
-                                     entity=ENTITY, entity_id=record.id,
-                                     summary=_summary(values))
+                    pending.append(Change(ACTION_CREATED, source_id=source_id,
+                                          entity=ENTITY, entity_id=record.id,
+                                          summary=_summary(values)))
+                    if values.get("department_id"):
+                        # структура изменилась — снимок надо пересобрать
+                        bump_structure_version()
                 else:
                     diff = diff_fields(record, values)
                     if not diff:
@@ -301,10 +336,10 @@ def apply(spec: SourceSpec, rows: list[dict]) -> ApplyResult:
                         fields = pending_conflict(ENTITY, record.id,
                                                   _journal_fields(diff))
                         if fields:
-                            pending = Change(ACTION_CONFLICT, source_id=source_id,
-                                             entity=ENTITY, entity_id=record.id,
-                                             summary=_summary(values),
-                                             fields=fields)
+                            pending.append(Change(ACTION_CONFLICT, source_id=source_id,
+                                                  entity=ENTITY, entity_id=record.id,
+                                                  summary=_summary(values),
+                                                  fields=fields))
                         else:
                             # решение «оставить портальное» уже принято, а
                             # источник предлагает то же значение
@@ -313,12 +348,15 @@ def apply(spec: SourceSpec, rows: list[dict]) -> ApplyResult:
                         _write(record, values)
                         mark_synced(record)
                         db.session.flush()
-                        pending = Change(ACTION_UPDATED, source_id=source_id,
-                                         entity=ENTITY, entity_id=record.id,
-                                         summary=_summary(values),
-                                         fields=_journal_fields(diff))
-            if pending is not None:
-                result.add(pending)
+                        pending.append(Change(ACTION_UPDATED, source_id=source_id,
+                                              entity=ENTITY, entity_id=record.id,
+                                              summary=_summary(values),
+                                              fields=_journal_fields(diff)))
+                        if "department_id" in diff or "manager_id" in diff:
+                            # структура изменилась — снимок надо пересобрать
+                            bump_structure_version()
+            for change in pending:
+                result.add(change)
         except Exception as exc:
             result.add(Change(ACTION_ERROR, source_id=source_id, entity=ENTITY,
                               summary=f"Не удалось применить строку источника: {exc}"))
@@ -351,7 +389,11 @@ def apply_fields(record, fields: dict) -> None:
     значение источника. Принимается и словарь {поле: значение} — так его
     передаёт разрешение конфликта. Даты приходят ISO-строкой (так их хранит
     журнал) и приводятся обратно к типу колонки.
+
+    Смена отдела или руководителя меняет структуру — версия структуры
+    растёт, чтобы снимок был пересобран.
     """
+    structural = False
     for name, pair in (fields or {}).items():
         if name not in COLUMNS:
             continue
@@ -364,4 +406,8 @@ def apply_fields(record, fields: dict) -> None:
                 value = dt.date.fromisoformat(value[:10])
             except ValueError:
                 continue
+        if name in ("department_id", "manager_id"):
+            structural = True
         setattr(record, name, value)
+    if structural:
+        bump_structure_version()

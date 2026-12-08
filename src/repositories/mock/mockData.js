@@ -1,11 +1,70 @@
 // Демо-данные mock-режима (автономная UI-разработка без backend) —
 // соответствует backend/app/seed.py.
 
-export const mockDirectories = {
+/**
+ * Дерево структуры компании для mock-режима (v1.8.0): подразделения с
+ * вложенностью, типами уровней, счётчиками и назначениями руководителей.
+ * Порядок в списке — как у сервера: по (sortOrder, name) на каждом уровне.
+ */
+export const mockStructure = {
+  version: 12,
+  fingerprint: 'mock-структура-12',
+  depth: 3,
+  maxDepth: 10,
   departments: [
-    'Администрация', 'Служба персонала', 'ФинСлужба', 'ЮрСлужба',
-    'PR-служба', 'ТехСлужба', 'Отдел аналитики', 'AlterSoft (разработка)',
-  ].map((name, i) => ({ id: i + 1, name })),
+    {
+      id: 1, name: 'Администрация', description: 'Аппарат управления компании',
+      kind: 'department', sortOrder: 100, parentId: null, reportsToNone: true,
+      directCount: 2, totalCount: 116, directReports: 0, staffWithoutLead: 0,
+    },
+    {
+      id: 2, name: 'Служба персонала', description: 'Кадровое обеспечение и адаптация',
+      kind: 'служба', sortOrder: 200, parentId: 1, reportsToNone: false,
+      directCount: 9, totalCount: 9, directReports: 3, staffWithoutLead: 0,
+    },
+    {
+      id: 3, name: 'ФинСлужба', description: 'Бухгалтерия, бюджет и отчётность',
+      kind: 'служба', sortOrder: 300, parentId: null, reportsToNone: false,
+      directCount: 12, totalCount: 12, directReports: 4, staffWithoutLead: 1,
+    },
+    {
+      id: 4, name: 'ЮрСлужба', description: 'Правовая поддержка и договорная работа',
+      kind: 'служба', sortOrder: 400, parentId: null, reportsToNone: false,
+      directCount: 7, totalCount: 7, directReports: 2, staffWithoutLead: 0,
+    },
+    {
+      id: 5, name: 'PR-служба', description: 'Внутренние и внешние коммуникации',
+      kind: 'служба', sortOrder: 500, parentId: 1, reportsToNone: false,
+      directCount: 5, totalCount: 5, directReports: 0, staffWithoutLead: 2,
+    },
+    {
+      id: 6, name: 'ТехСлужба', description: 'ИТ-поддержка и эксплуатация систем',
+      kind: 'служба', sortOrder: 600, parentId: null, reportsToNone: false,
+      directCount: 15, totalCount: 15, directReports: 5, staffWithoutLead: 1,
+    },
+    {
+      id: 7, name: 'AlterSoft (разработка)', description: 'Разработка и сопровождение продуктов',
+      kind: 'отдел', sortOrder: 100, parentId: 6, reportsToNone: false,
+      directCount: 11, totalCount: 11, directReports: 3, staffWithoutLead: 0,
+    },
+  ],
+  /** Назначения руководителей: основной — с признаком isPrimary. */
+  leads: [
+    { id: 1, departmentId: 1, employeeId: 1, fullName: 'Александров Пётр Николаевич', position: 'Генеральный директор', isPrimary: true },
+    { id: 2, departmentId: 2, employeeId: 2, fullName: 'Каменских Ирина Львовна', position: 'Специалист по кадрам', isPrimary: true },
+    { id: 3, departmentId: 3, employeeId: 3, fullName: 'Соловьёва Мария Петровна', position: 'Бухгалтер', isPrimary: true },
+    { id: 4, departmentId: 4, employeeId: 4, fullName: 'Гурьева Наталья Андреевна', position: 'Юрист', isPrimary: true },
+    { id: 5, departmentId: 7, employeeId: 5, fullName: 'Юрасов Александр В. (демо)', position: 'Руководитель отдела разработки', isPrimary: true },
+    { id: 6, departmentId: 7, employeeId: 6, fullName: 'Лебедев Максим Игоревич', position: 'Разработчик', isPrimary: false },
+  ],
+}
+
+export const mockDirectories = {
+  // Отделы берём из дерева структуры — чтобы список и дерево совпадали.
+  departments: mockStructure.departments.map((d) => ({
+    id: d.id, name: d.name, description: d.description, parentId: d.parentId,
+    kind: d.kind, sortOrder: d.sortOrder, reportsToNone: d.reportsToNone,
+  })),
   positions: [
     'Генеральный директор', 'Специалист по кадрам', 'Бухгалтер', 'Юрист',
     'Системный администратор', 'Разработчик', 'Руководитель отдела разработки',

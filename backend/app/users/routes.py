@@ -245,6 +245,10 @@ def audit_events():
     action = (request.args.get("action") or "").strip()
     if action:
         query = query.filter(AuditEvent.action.ilike(f"{action}%"))
+    entity = (request.args.get("entity") or "").strip()
+    if entity:
+        # точное совпадение сущности, без учёта регистра
+        query = query.filter(db.func.lower(AuditEvent.entity) == entity.lower())
     order, _sort_key, _sort_dir = parse_sort(
         request.args,
         {"ts": AuditEvent.at, "action": AuditEvent.action,
@@ -276,6 +280,10 @@ def export_audit():
     action = (request.args.get("action") or "").strip()
     if action:
         query = query.filter(AuditEvent.action.ilike(f"{action}%"))
+    entity = (request.args.get("entity") or "").strip()
+    if entity:
+        # тот же фильтр по сущности, что и в списке журнала
+        query = query.filter(db.func.lower(AuditEvent.entity) == entity.lower())
     rows = []
     for e in query.order_by(AuditEvent.at.desc(), AuditEvent.id.desc()) \
             .limit(AUDIT_EXPORT_LIMIT).all():
