@@ -21,7 +21,7 @@ from app.org import rules
 from app.org import importer
 from app.org import lines as line_rules
 from app.org.departments import AMBIGUOUS, has_sibling_name, ids_by_names, resolve_by_name
-from app.org.snapshot import get_structure_snapshot
+from app.org.snapshot import flat_departments, get_structure_snapshot
 from app.org.state import bump_structure_version
 from app.portal import portal_bp
 from app.settings.routes import get_setting
@@ -871,6 +871,9 @@ def upload_employee_photo(employee_id):
         if os.path.isfile(old):
             os.remove(old)
     e.photo_file = name
+    # снимок структуры отдаёт ссылку на фото — без роста версии он останется
+    # со старым значением до следующего изменения структуры
+    bump_structure_version()
     db.session.commit()
     audit.log("employee.photo", "employee", e.id, details={"fileName": name})
     return jsonify(photoUrl=f"/api/photos/{e.id}.jpg"), 201
@@ -1203,7 +1206,7 @@ def work_format_of(work_mode: str | None) -> str:
 @login_required
 def company_structure():
     """Дерево структуры компании: службы и отделы с прямыми и суммарными
-    счётчиками сотрудников.
+    счётчиками сотрудников, список людей и вычисленные руководители.
 
     Ответ собирается из снимка структуры (``app.org.snapshot``): снимок
     пересобирается только когда изменилась версия структуры, поэтому
@@ -1212,6 +1215,12 @@ def company_structure():
     Руководитель отдела берётся из назначений (``department_leads``):
     основной (``is_primary``) показывается в поле ``lead`` как раньше, все
     назначения — в поле ``leads``.
+
+    Люди (порция 4) нужны представлениям «Оргсхема» и «Люди» и поиску по
+    структуре: у каждого сотрудника отдаётся подразделение, руководитель по
+    правилам структуры и действующие функциональные линии. Видимость линий —
+    та же, что у ``/api/reporting-lines``: управляющий структурой видит все,
+    остальные — только свои.
     """
     snapshot = get_structure_snapshot()
     positions_count = Position.query.count()
@@ -1224,10 +1233,74 @@ def company_structure():
     except (TypeError, ValueError):
         max_depth = 10
     return jsonify(items=snapshot["items"], positions=positions_count,
+                   people=_visible_people(snapshot.get("people") or []),
                    version=snapshot.get("version"),
                    fingerprint=snapshot.get("fingerprint"),
                    depth=snapshot.get("depth"),
                    maxDepth=max_depth)
+
+
+def _visible_people(people: list[dict]) -> list[dict]:
+    """Люди снимка с учётом видимости функциональных линий.
+
+    Управляющий структурой (``org.manage``) видит все линии. Остальные видят
+    только те, где участвует их собственный сотрудник: иначе через структуру
+    можно было бы узнать о линиях, которые ``/api/reporting-lines`` этому
+    пользователю не показывает. Скрытые линии отдаются пустым списком, а
+    счётчик функциональных подчинённых — нулём.
+    """
+    if has_capability(current_user_id(), "org.manage"):
+        return people
+    own = _current_employee_id()
+    if not own:
+        return [{**person, "functionalManagerIds": [], "functionalReports": 0}
+                for person in people]
+    visible = []
+    for person in people:
+        lines = person.get("functionalManagerIds") or []
+        if not lines and not person.get("functionalReports"):
+            visible.append(person)
+        elif person.get("id") == own:
+            visible.append(person)
+        elif own in lines:
+            # пользователь — функциональный руководитель этого сотрудника
+            visible.append(person)
+        else:
+            visible.append({**person, "functionalManagerIds": [], "functionalReports": 0})
+    return visible
+
+
+@portal_bp.route("/structure/export", methods=["GET"])
+@login_required
+def export_structure():
+    """Выгрузка подразделений в CSV (представление «Таблица»).
+
+    Строки идут в порядке дерева, как на экране. Параметры ``kind`` (тип
+    уровня) и ``q`` (подстрока по пути, руководителю и типу) повторяют
+    фильтры таблицы, чтобы файл совпадал с тем, что видит пользователь.
+    """
+    rows = flat_departments(get_structure_snapshot())
+    kind = (request.args.get("kind") or "").strip()
+    if kind:
+        rows = [row for row in rows if row["kind"] == kind]
+    needle = normalize_text(request.args.get("q") or "").lower()
+    if needle:
+        rows = [row for row in rows
+                if any(needle in normalize_text(str(row[field] or "")).lower()
+                       for field in ("path", "leadName", "kind"))]
+    table = [
+        [row["path"], row["name"], row["kind"], row["level"],
+         row["leadName"], row["leadPosition"], row["directCount"],
+         row["totalCount"], row["childCount"], row["branchUnitCount"],
+         row["directReports"], row["staffWithoutLead"]]
+        for row in rows
+    ]
+    return _csv_response(table, [
+        "Путь", "Название", "Тип", "Уровень", "Руководитель",
+        "Должность руководителя", "Сотрудников в отделе", "Всего в ветке",
+        "Вложенных подразделений", "Подразделений в ветке",
+        "Прямых подчинённых у руководителя", "Сотрудников без руководителя",
+    ], "structure.csv")
 
 
 @portal_bp.route("/directories", methods=["GET"])
@@ -1863,6 +1936,8 @@ def create_reporting_line():
                          kind="functional", starts_at=starts_at, ends_at=ends_at,
                          comment=comment, created_by=audit.actor_login())
     db.session.add(line)
+    # линия попадает в снимок структуры (представление «Люди»)
+    bump_structure_version()
     db.session.commit()
     audit.log("employee.functional_manager_added", "employee", employee_id,
               details={"managerId": manager_id, "managerName": manager.full_name,
@@ -1887,6 +1962,8 @@ def delete_reporting_line(line_id):
                "comment": line.comment or ""}
     employee_id = line.employee_id
     db.session.delete(line)
+    # линия уходит из снимка структуры (представление «Люди»)
+    bump_structure_version()
     db.session.commit()
     audit.log("employee.functional_manager_removed", "employee", employee_id,
               details=details)

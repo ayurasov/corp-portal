@@ -3,13 +3,16 @@
 // порция 2а (сквозной переход на department_id: фильтры, справочник с путём,
 // обязанности, пользователи, переходы в интерфейсе), порция 2б (функциональное
 // подчинение и замещения), порция 2в (уникальность названия подразделения
-// среди соседей) и порция 3 (импорт структуры из CSV: план → применение).
+// среди соседей), порция 3 (импорт структуры из CSV: план → применение) и
+// порция 4 (четыре представления структуры, поиск с раскрытием пути, выгрузка
+// подразделений в CSV, сохранение выбранного вида за пользователем).
 // Запуск: tools/ui/run_limited.sh node tools/ui/check_v180.mjs
 //
 // Скрипт обращается к стенду по HTTP и убирает за собой: тестовый отдел
 // удаляется, назначение руководителя снимается, настройка глубины возвращается,
 // линии подчинения и замещения удаляются, проверочные подразделения и
-// импортированные сотрудники убираются.
+// импортированные сотрудники убираются, настройки представления возвращаются
+// к значениям по умолчанию.
 import { chromium } from '/home/ayurasov/vacation-planner/web/node_modules/playwright/index.mjs'
 
 const BASE = process.env.CP_BASE || 'http://192.168.2.129:4090'
@@ -789,6 +792,192 @@ if (await importTab.count()) {
 } else {
   fail('интерфейс: вкладка «Импорт CSV» не найдена')
 }
+
+// --- Порция 4: четыре представления структуры и поиск ---
+// API: люди в снимке, вычисленный руководитель, функциональные линии, выгрузка CSV.
+const viewStructure = await api(page, '/structure')
+const viewPeople = viewStructure.data?.people || []
+const peopleShape = viewPeople.length > 0 && viewPeople.every((person) => typeof person.id === 'number'
+  && typeof person.fullName === 'string' && 'departmentId' in person && 'managerId' in person
+  && 'managerResolvedId' in person && Array.isArray(person.functionalManagerIds)
+  && typeof person.directReports === 'number' && typeof person.functionalReports === 'number'
+  && 'photoUrl' in person)
+peopleShape
+  ? ok(`представления: в снимке ${viewPeople.length} сотрудников с вычисленным руководителем`)
+  : fail(`представления: у сотрудников не хватает полей — ${JSON.stringify(viewPeople[0])?.slice(0, 260)}`)
+
+// счётчик прямых подчинённых сходится с тем, кто на кого указывает
+const byId = new Map(viewPeople.map((person) => [person.id, person]))
+const reportsCount = new Map()
+for (const person of viewPeople) {
+  const managerId = person.managerResolvedId
+  if (managerId === null || managerId === undefined) continue
+  reportsCount.set(managerId, (reportsCount.get(managerId) || 0) + 1)
+}
+const dangling = viewPeople.filter((person) => person.managerResolvedId !== null
+  && !byId.has(person.managerResolvedId))
+const countsMatch = viewPeople.every((person) => (reportsCount.get(person.id) || 0) === person.directReports)
+dangling.length === 0 && countsMatch
+  ? ok('представления: руководители сотрудников существуют, счётчики прямых подчинённых сходятся')
+  : fail(`представления: висячих руководителей ${dangling.length}, счётчики совпадают: ${countsMatch}`)
+
+// функциональная линия попадает в снимок и уходит вместе с удалением
+const staffList = await api(page, '/employees?perPage=50')
+const candidates = (staffList.data?.items || []).filter((e) => e.id && e.managerId !== undefined)
+let viewsLine = null
+for (const a of candidates) {
+  for (const b of candidates) {
+    if (a.id === b.id) continue
+    if (a.managerId === b.id || b.managerId === a.id) continue
+    viewsLine = { employeeId: a.id, managerId: b.id }
+    break
+  }
+  if (viewsLine) break
+}
+if (!viewsLine) {
+  fail('представления: не нашли двух сотрудников для функциональной линии')
+} else {
+  const versionBefore = viewStructure.data?.version
+  const created = await api(page, '/reporting-lines', { method: 'POST', body: viewsLine })
+  const afterCreate = await api(page, '/structure')
+  const worker = (afterCreate.data?.people || []).find((p) => p.id === viewsLine.employeeId)
+  const boss = (afterCreate.data?.people || []).find((p) => p.id === viewsLine.managerId)
+  created.status === 201 && worker?.functionalManagerIds?.includes(viewsLine.managerId)
+    && boss?.functionalReports >= 1 && afterCreate.data?.version !== versionBefore
+    ? ok('представления: функциональная линия появилась в людях, версия структуры выросла')
+    : fail(`представления: линия — ${created.status}, у сотрудника ${JSON.stringify(worker?.functionalManagerIds)}, версия ${versionBefore} → ${afterCreate.data?.version}`)
+  if (created.status === 201) {
+    const removed = await api(page, `/reporting-lines/${created.data?.id}`, { method: 'DELETE' })
+    const afterRemove = await api(page, '/structure')
+    const workerAfter = (afterRemove.data?.people || []).find((p) => p.id === viewsLine.employeeId)
+    removed.status === 204 && !(workerAfter?.functionalManagerIds || []).includes(viewsLine.managerId)
+      ? ok('представления: снятая линия исчезла из снимка')
+      : fail(`представления: снятие линии — ${removed.status}, осталось ${JSON.stringify(workerAfter?.functionalManagerIds)}`)
+  }
+}
+
+// выгрузка подразделений в CSV
+const csv = await page.evaluate(async () => {
+  const res = await fetch('/api/structure/export', { credentials: 'include' })
+  const buffer = new Uint8Array(await res.arrayBuffer())
+  return {
+    status: res.status,
+    type: res.headers.get('content-type') || '',
+    disposition: res.headers.get('content-disposition') || '',
+    bom: buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf,
+    text: new TextDecoder('utf-8').decode(buffer),
+  }
+})
+const csvLines = csv.text.split(/\r?\n/).filter((line) => line.trim())
+const departmentsTotal = flatten(viewStructure.data?.items).length
+csv.status === 200 && csv.type.includes('text/csv') && csv.disposition.includes('structure.csv')
+  && csv.bom && csvLines[0].startsWith('Путь;Название;Тип;Уровень')
+  && csvLines.length - 1 === departmentsTotal
+  ? ok(`представления: выгрузка CSV — ${csvLines.length - 1} строк, BOM и заголовки на месте`)
+  : fail(`представления: выгрузка — ${csv.status} ${csv.type}, строк ${csvLines.length - 1} вместо ${departmentsTotal}, BOM: ${csv.bom}`)
+
+const kinds = [...new Set(flatten(viewStructure.data?.items).map((x) => x.node.kind))]
+const kindForFilter = kinds.find((kind) => kind !== 'department') || kinds[0]
+const csvKind = await page.evaluate(async (kind) => {
+  const res = await fetch(`/api/structure/export?kind=${encodeURIComponent(kind)}`, { credentials: 'include' })
+  return new TextDecoder('utf-8').decode(await res.arrayBuffer())
+}, kindForFilter)
+const kindRows = csvKind.split(/\r?\n/).filter((line) => line.trim()).slice(1)
+kindRows.length > 0 && kindRows.every((line) => line.split(';')[2] === kindForFilter)
+  ? ok(`представления: фильтр выгрузки по типу «${kindForFilter}» оставил ${kindRows.length} строк`)
+  : fail(`представления: фильтр по типу вернул ${kindRows.length} строк`)
+
+// --- Интерфейс: четыре представления, поиск, настройки ---
+await page.goto(`${BASE}/structure`, { waitUntil: 'networkidle' })
+const viewButtons = ['tree', 'chart', 'people', 'table']
+  .map((value) => page.locator(`[data-testid="view-mode-${value}"]`))
+const viewsPresent = (await Promise.all(viewButtons.map((locator) => locator.count())))
+  .every((count) => count === 1)
+viewsPresent
+  ? ok('интерфейс: переключатель показывает четыре представления')
+  : fail('интерфейс: в переключателе не все четыре представления')
+
+const firstUnit = flatten(viewStructure.data?.items)[0]?.node
+await page.locator('[data-testid="view-mode-chart"]').click()
+await page.locator('.unit-card').first().waitFor({ timeout: 15000 }).catch(() => null)
+const chartCards = await page.locator('.unit-card').count()
+chartCards > 0
+  ? ok(`интерфейс: оргсхема рисует карточки подразделений (${chartCards})`)
+  : fail('интерфейс: на оргсхеме нет карточек подразделений')
+
+const zoomLabel = page.locator('[data-testid="structure-zoom-reset"]')
+const zoomBefore = (await zoomLabel.innerText()).trim()
+await page.locator('[data-testid="structure-zoom-in"]').click()
+const zoomAfter = (await zoomLabel.innerText()).trim()
+zoomBefore !== zoomAfter
+  ? ok(`интерфейс: масштаб схемы меняется (${zoomBefore} → ${zoomAfter})`)
+  : fail(`интерфейс: масштаб не изменился (${zoomBefore})`)
+
+await page.locator('[data-testid="structure-orientation"]').click()
+await page.locator('.oc-canvas.oc--horizontal').first().waitFor({ timeout: 10000 }).catch(() => null)
+const horizontal = await page.locator('.oc-canvas.oc--horizontal').count()
+horizontal > 0
+  ? ok('интерфейс: ориентация схемы переключается на «слева направо»')
+  : fail('интерфейс: ориентация схемы не переключилась')
+
+// поиск: переход к узлу с раскрытием пути
+await page.fill('[data-testid="structure-search"]', firstUnit?.name || '')
+await page.locator('[data-testid="structure-search-result"]').first().waitFor({ timeout: 10000 }).catch(() => null)
+const foundResults = await page.locator('[data-testid="structure-search-result"]').count()
+await page.locator('[data-testid="structure-search-result"]').first().click()
+await page.locator('[data-testid="structure-selection"]').waitFor({ timeout: 10000 }).catch(() => null)
+const selectionText = (await page.locator('[data-testid="structure-selection"]').innerText().catch(() => '')) || ''
+const selectionUrl = page.url()
+foundResults > 0 && selectionText.includes(firstUnit?.name || '—') && selectionUrl.includes('unit=')
+  ? ok(`интерфейс: поиск нашёл ${foundResults} совпадений и перешёл к узлу с раскрытием пути`)
+  : fail(`интерфейс: поиск — совпадений ${foundResults}, панель «${selectionText.slice(0, 80)}», адрес ${selectionUrl}`)
+
+await page.locator('[data-testid="view-mode-people"]').click()
+await page.locator('.person-node').first().waitFor({ timeout: 15000 }).catch(() => null)
+const personCards = await page.locator('.person-node').count()
+personCards > 0
+  ? ok(`интерфейс: схема «Люди» рисует карточки сотрудников (${personCards})`)
+  : fail('интерфейс: на схеме «Люди» нет карточек сотрудников')
+
+await page.locator('[data-testid="view-mode-table"]').click()
+await page.locator('.structure-table tbody tr').first().waitFor({ timeout: 15000 }).catch(() => null)
+const tableRows = await page.locator('.structure-table tbody tr').count()
+const exportHref = await page.locator('[data-testid="structure-export-csv"]').getAttribute('href')
+tableRows === departmentsTotal && (exportHref || '').includes('/structure/export')
+  ? ok(`интерфейс: таблица показывает все ${tableRows} подразделений и ссылку на выгрузку`)
+  : fail(`интерфейс: в таблице ${tableRows} строк вместо ${departmentsTotal}, ссылка ${exportHref}`)
+
+// сортировка по числу сотрудников: первая строка — самое крупное подразделение
+await page.locator('.structure-table th button:has-text("В отделе")').click()
+const firstRowAfterSort = await page.locator('.structure-table tbody tr').first().innerText()
+const largest = Math.max(...flatten(viewStructure.data?.items).map((x) => x.node.directCount || 0))
+firstRowAfterSort.includes(String(largest))
+  ? ok(`интерфейс: сортировка по численности ставит наверх подразделение с ${largest} сотрудниками`)
+  : fail(`интерфейс: после сортировки первая строка — «${firstRowAfterSort.replace(/\s+/g, ' ').slice(0, 80)}»`)
+
+// выбранный вид сохраняется за пользователем (настройки на сервере)
+await page.reload({ waitUntil: 'networkidle' })
+const viewAfterReload = await page.locator('.structure-table').count()
+viewAfterReload > 0
+  ? ok('интерфейс: выбранное представление сохранилось после перезагрузки')
+  : fail('интерфейс: после перезагрузки открылось не то представление')
+
+// глубокая ссылка: вид и узел из адресной строки
+await page.goto(`${BASE}/structure?view=chart&unit=${firstUnit?.id}`, { waitUntil: 'networkidle' })
+const deepLinked = await page.locator('[data-testid="structure-selection"]').count()
+  + await page.locator('.unit-card').count()
+deepLinked >= 2
+  ? ok('интерфейс: глубокая ссылка открывает оргсхему с выбранным подразделением')
+  : fail('интерфейс: глубокая ссылка не открыла оргсхему с выбранным подразделением')
+
+// уборка: возвращаем вид и ориентацию к значениям по умолчанию
+const prefsReset = await api(page, '/preferences', {
+  method: 'PATCH',
+  body: { preferences: { structureView: 'tree', structureOrientation: 'vertical' } },
+})
+prefsReset.status === 200 && prefsReset.data?.preferences?.structureView === 'tree'
+  ? ok('уборка: настройки представления возвращены к значениям по умолчанию')
+  : fail(`уборка: настройки не сброшены — ${prefsReset.status}`)
 
 if (errors.length) {
   errors.forEach((e) => fail(`консоль: ${e}`))

@@ -22,6 +22,10 @@ const CACHE_KEY = 'cp.preferences'
 export const THEME_VALUES = ['light', 'dark', 'system']
 export const DENSITY_VALUES = ['normal', 'compact']
 export const PER_PAGE_VALUES = [25, 50, 100, 200]
+/** Представления структуры компании (релиз 1.8.0, порция 4). */
+export const STRUCTURE_VIEW_VALUES = ['tree', 'chart', 'people', 'table']
+/** Ориентация оргсхемы. */
+export const STRUCTURE_ORIENTATION_VALUES = ['vertical', 'horizontal']
 
 /** Колонки каталога сотрудников по умолчанию (совпадают с представлением). */
 export const DEFAULT_EMPLOYEE_COLUMNS = [
@@ -41,6 +45,9 @@ export const DEFAULT_PREFERENCES = {
   perPage: 50,
   employeesColumns: DEFAULT_EMPLOYEE_COLUMNS,
   sidebarCollapsed: false,
+  // выбранное представление структуры и ориентация оргсхемы — за пользователем
+  structureView: 'tree',
+  structureOrientation: 'vertical',
 }
 
 /** Счётчик изменений по ключу: нужен, чтобы откатить только «свежее» значение. */
@@ -67,6 +74,10 @@ export function normalizePreferences(raw) {
   const perPage = Number(raw.perPage)
   if (PER_PAGE_VALUES.includes(perPage)) prefs.perPage = perPage
   if (typeof raw.sidebarCollapsed === 'boolean') prefs.sidebarCollapsed = raw.sidebarCollapsed
+  if (STRUCTURE_VIEW_VALUES.includes(raw.structureView)) prefs.structureView = raw.structureView
+  if (STRUCTURE_ORIENTATION_VALUES.includes(raw.structureOrientation)) {
+    prefs.structureOrientation = raw.structureOrientation
+  }
   if (Array.isArray(raw.employeesColumns)) {
     const columns = raw.employeesColumns
       .filter((column) => column && typeof column.key === 'string' && column.key)
@@ -89,6 +100,14 @@ export function coercePreference(key, value) {
     return PER_PAGE_VALUES.includes(num) ? num : DEFAULT_PREFERENCES.perPage
   }
   if (key === 'sidebarCollapsed') return Boolean(value)
+  if (key === 'structureView') {
+    return STRUCTURE_VIEW_VALUES.includes(value) ? value : DEFAULT_PREFERENCES.structureView
+  }
+  if (key === 'structureOrientation') {
+    return STRUCTURE_ORIENTATION_VALUES.includes(value)
+      ? value
+      : DEFAULT_PREFERENCES.structureOrientation
+  }
   if (key === 'employeesColumns') return normalizePreferences({ employeesColumns: value }).employeesColumns
   return value
 }
@@ -249,6 +268,8 @@ export const usePreferencesStore = defineStore('preferences', {
         perPage: this.perPage,
         employeesColumns: this.employeesColumns,
         sidebarCollapsed: this.sidebarCollapsed,
+        structureView: this.structureView,
+        structureOrientation: this.structureOrientation,
       }
     },
 
@@ -264,6 +285,8 @@ export const usePreferencesStore = defineStore('preferences', {
       this.perPage = values.perPage
       this.employeesColumns = values.employeesColumns
       this.sidebarCollapsed = values.sidebarCollapsed
+      this.structureView = values.structureView
+      this.structureOrientation = values.structureOrientation
     },
 
     /** Сохраняет настройки в локальный кэш (мгновенное применение). */
@@ -275,6 +298,8 @@ export const usePreferencesStore = defineStore('preferences', {
           perPage: this.perPage,
           employeesColumns: this.employeesColumns,
           sidebarCollapsed: this.sidebarCollapsed,
+          structureView: this.structureView,
+          structureOrientation: this.structureOrientation,
         }))
       } catch {
         /* приватный режим браузера: кэш не обязателен */

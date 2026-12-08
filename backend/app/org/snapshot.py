@@ -1,8 +1,13 @@
 """Снимок структуры компании (релиз 1.8.0).
 
-Снимок — это дерево отделов со счётчиками, руководителями и отпечатком
-состояния. Собирается он ровно тремя запросами (отделы, активные
-сотрудники, назначения руководителей), а дальше считается в памяти.
+Снимок — это дерево отделов со счётчиками, руководителями, списком людей и
+отпечатком состояния. Собирается он ровно четырьмя запросами (отделы, активные
+сотрудники, назначения руководителей, линии функционального подчинения), а
+дальше считается в памяти.
+
+Люди появились в снимке в порции 4 (четыре представления структуры): без них
+не собрать схему «кто кому подчиняется» и поиск по людям. Руководитель
+сотрудника отдаётся уже вычисленным по правилам — клиент правило не знает.
 
 Кэш процесса: ``{версия: снимок}``. Версия структуры растёт при каждом
 изменении, поэтому снимок пересобирается только когда версия изменилась
@@ -11,12 +16,14 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
-from app.models import Department, DepartmentLead, Employee
+from app.models import Department, DepartmentLead, Employee, ReportingLine
+from app.org import lines as line_rules
 from app.org import rules
 from app.org.state import get_structure_version
 
@@ -25,10 +32,11 @@ _CACHE: dict = {"key": None, "payload": None}
 
 
 def build_structure_snapshot() -> dict:
-    """Собрать снимок структуры: дерево, счётчики и отпечаток.
+    """Собрать снимок структуры: дерево, счётчики, люди и отпечаток.
 
-    Ровно три запроса: отделы, активные сотрудники (с должностями) и
-    назначения руководителей. Всё остальное считается в памяти.
+    Ровно четыре запроса: отделы, активные сотрудники (с должностями),
+    назначения руководителей и линии функционального подчинения. Всё остальное
+    считается в памяти.
     """
     departments = db.session.query(Department).all()
     employees = (db.session.query(Employee)
@@ -39,6 +47,11 @@ def build_structure_snapshot() -> dict:
     leads = (db.session.query(DepartmentLead)
              .options(joinedload(DepartmentLead.employee).joinedload(Employee.position))
              .all())
+    # линии функционального подчинения — четвёртым запросом; действующие
+    # отбираются в памяти, потому что период полуоткрытый и сравнивается с
+    # «сейчас» (снимок кэшируется до следующего изменения версии структуры)
+    reporting_lines = db.session.query(ReportingLine).all()
+    now = dt.datetime.utcnow()
 
     departments_by_id = {d.id: d for d in departments}
     parent_by_id = {d.id: d.parent_id for d in departments}
@@ -76,6 +89,20 @@ def build_structure_snapshot() -> dict:
         if manager_id is not None:
             reports_by_manager[manager_id] = reports_by_manager.get(manager_id, 0) + 1
 
+    # действующие функциональные линии: период открыт и оба участника активны
+    # (неактивный сотрудник в снимок не попадает, такая линия не рисуется)
+    functional_by_employee: dict[int, list[int]] = {}
+    functional_reports: dict[int, int] = {}
+    for line in sorted(reporting_lines, key=lambda item: item.id):
+        if line.employee_id not in employees_by_id or line.manager_id not in employees_by_id:
+            continue
+        if line.employee_id == line.manager_id:
+            continue
+        if not line_rules.is_period_active(line.starts_at, line.ends_at, now):
+            continue
+        functional_by_employee.setdefault(line.employee_id, []).append(line.manager_id)
+        functional_reports[line.manager_id] = functional_reports.get(line.manager_id, 0) + 1
+
     children_by_parent: dict[int, list] = {}
     for d in departments:
         if d.parent_id is not None:
@@ -112,9 +139,80 @@ def build_structure_snapshot() -> dict:
 
     return {
         "items": roots,
+        "people": _people_payload(employees, resolved, reports_by_manager,
+                                  functional_by_employee, functional_reports),
         "depth": rules.tree_max_depth(parent_by_id),
-        "fingerprint": _fingerprint(departments, employees, leads),
+        "fingerprint": _fingerprint(departments, employees, leads, reporting_lines),
     }
+
+
+def flat_departments(snapshot: dict) -> list[dict]:
+    """Плоские строки подразделений: путь от корня, уровень, руководитель, счётчики.
+
+    Строки идут в порядке дерева (тот же порядок, что и на экране), поэтому
+    выгрузка CSV совпадает с таблицей представления. Используется серверной
+    выгрузкой ``/api/structure/export``.
+    """
+    rows: list[dict] = []
+
+    def walk(nodes, parent_path: str, parent_id, level: int) -> None:
+        for node in nodes or []:
+            name = node.get("name") or ""
+            path = f"{parent_path}{rules.PATH_SEPARATOR}{name}" if parent_path else name
+            kids = node.get("children") or []
+            lead = node.get("lead") or None
+            rows.append({
+                "id": node.get("id"),
+                "name": name,
+                "path": path,
+                "parentPath": parent_path,
+                "parentId": parent_id,
+                "level": level,
+                "kind": node.get("kind") or "department",
+                "leadId": lead.get("id") if lead else None,
+                "leadName": lead.get("fullName") if lead else "",
+                "leadPosition": (lead.get("position") or "") if lead else "",
+                "leadCount": len(node.get("leads") or []),
+                "directCount": int(node.get("directCount") or 0),
+                "totalCount": int(node.get("totalCount") or 0),
+                "childCount": len(kids),
+                "branchUnitCount": _branch_units(node),
+                "directReports": int(node.get("directReports") or 0),
+                "staffWithoutLead": int(node.get("staffWithoutLead") or 0),
+            })
+            walk(kids, path, node.get("id"), level + 1)
+
+    walk(snapshot.get("items") or [], "", None, 1)
+    return rows
+
+
+def _branch_units(node: dict) -> int:
+    """Сколько подразделений во всей ветке узла (без него самого)."""
+    return sum(1 + _branch_units(child) for child in (node.get("children") or []))
+
+
+def _people_payload(employees, resolved, reports_by_manager,
+                    functional_by_employee, functional_reports) -> list[dict]:
+    """Сотрудники снимка: подразделение, руководитель по правилам, линии.
+
+    ``managerId`` — явный руководитель из карточки сотрудника, а
+    ``managerResolvedId`` — тот, кто получился по правилам структуры (явный →
+    руководитель отдела → предок → обрыв на «первом лице»). Клиент рисует
+    схему подчинения именно по ``managerResolvedId``: правило живёт на сервере.
+    """
+    people = [{
+        "id": e.id,
+        "fullName": e.full_name,
+        "position": e.position.name if e.position else None,
+        "departmentId": e.department_id,
+        "managerId": e.manager_id,
+        "managerResolvedId": resolved.get(e.id),
+        "functionalManagerIds": functional_by_employee.get(e.id, []),
+        "directReports": reports_by_manager.get(e.id, 0),
+        "functionalReports": functional_reports.get(e.id, 0),
+        "photoUrl": f"/api/photos/{e.id}.jpg" if e.photo_file else None,
+    } for e in sorted(employees, key=lambda item: (item.full_name or "", item.id))]
+    return people
 
 
 def get_structure_snapshot() -> dict:
@@ -171,12 +269,13 @@ def _lead_item(assignment) -> dict:
     }
 
 
-def _fingerprint(departments, employees, leads) -> str:
+def _fingerprint(departments, employees, leads, reporting_lines=()) -> str:
     """Отпечаток состояния структуры: sha256 от канонической сериализации.
 
     В сериализацию входят отделы (идентификатор, название, родитель, тип,
     порядок, признак «никому не подчиняется»), сотрудники (отдел и
-    руководитель) и назначения руководителей.
+    руководитель), назначения руководителей и линии функционального
+    подчинения.
     """
     lines: list[str] = []
     for d in sorted(departments, key=lambda item: item.id):
@@ -189,4 +288,6 @@ def _fingerprint(departments, employees, leads) -> str:
     for lead in sorted(leads, key=lambda item: item.id):
         lines.append("l|{}|{}|{}|{}".format(
             lead.id, lead.department_id, lead.employee_id, int(bool(lead.is_primary))))
+    for line in sorted(reporting_lines, key=lambda item: item.id):
+        lines.append("f|{}|{}|{}".format(line.id, line.employee_id, line.manager_id))
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()

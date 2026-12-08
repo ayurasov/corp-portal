@@ -49,7 +49,10 @@ def _user_payload(user: User) -> dict:
         payload.update({
             "employeeId": employee.id,
             "position": employee.position.name if employee.position else None,
+            # подразделение отдаём и по названию, и по идентификатору: названия
+            # одинаковых отделов в разных ветках совпадают (релиз 1.8.0)
             "department": employee.department.name if employee.department else None,
+            "departmentId": employee.department_id,
             "managerName": employee.manager.full_name if employee.manager else None,
             "phone": employee.phone,
             "photoUrl": f"/api/photos/{employee.id}.jpg" if employee.photo_file else None,

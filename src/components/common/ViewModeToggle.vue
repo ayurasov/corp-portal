@@ -18,6 +18,7 @@ const emit = defineEmits(['update:modelValue'])
       role="tab"
       :aria-selected="modelValue === m.value"
       :class="{ active: modelValue === m.value }"
+      :data-testid="`view-mode-${m.value}`"
       @click="emit('update:modelValue', m.value)"
     >
       <AppIcon :name="m.icon" :size="14" />

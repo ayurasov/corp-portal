@@ -214,6 +214,63 @@ const mockOrgLinksState = {
 }
 
 /**
+ * Руководитель сотрудника по правилам структуры (mock-режим).
+ *
+ * Правило то же, что на сервере: основной руководитель своего отдела →
+ * ближайший предок с руководителем → обрыв на отделе с признаком
+ * «никому не подчиняется». Явного руководителя у демо-сотрудников нет.
+ */
+function mockResolvedManager(employee) {
+  const byId = new Map(mockStructureState.departments.map((d) => [d.id, d]))
+  const primaryOf = (departmentId) => mockStructureState.leads
+    .find((lead) => lead.departmentId === departmentId && lead.isPrimary)?.employeeId ?? null
+  let departmentId = employee.departmentId ?? null
+  const visited = new Set()
+  while (departmentId !== null && departmentId !== undefined && !visited.has(departmentId)) {
+    visited.add(departmentId)
+    const lead = primaryOf(departmentId)
+    if (lead !== null && lead !== employee.id) return lead
+    const department = byId.get(departmentId)
+    if (!department || department.reportsToNone) return null
+    departmentId = department.parentId ?? null
+  }
+  return null
+}
+
+/**
+ * Люди для представлений структуры (mock-режим): подразделение, вычисленный
+ * руководитель, действующие функциональные линии и счётчики подчинённых.
+ * Формат — тот же, что у `people` в ответе `GET /api/structure`.
+ */
+function mockStructurePeople() {
+  const activeLines = mockOrgLinksState.reportingLines
+    .filter((line) => isPeriodActive(line.startsAt, line.endsAt))
+  const resolved = new Map(mockEmployees.map((employee) => [employee.id, mockResolvedManager(employee)]))
+  const reports = new Map()
+  for (const managerId of resolved.values()) {
+    if (managerId === null || managerId === undefined) continue
+    reports.set(managerId, (reports.get(managerId) || 0) + 1)
+  }
+  return [...mockEmployees]
+    .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'))
+    .map((employee) => ({
+      id: employee.id,
+      fullName: employee.fullName,
+      position: employee.position || null,
+      departmentId: employee.departmentId ?? null,
+      managerId: null,
+      managerResolvedId: resolved.get(employee.id) ?? null,
+      functionalManagerIds: activeLines
+        .filter((line) => line.employeeId === employee.id)
+        .map((line) => line.managerId),
+      directReports: reports.get(employee.id) || 0,
+      functionalReports: activeLines.filter((line) => line.managerId === employee.id).length,
+      photoUrl: employee.photoUrl || null,
+    }))
+}
+
+
+/**
  * Блоки карточки сотрудника в mock-режиме: функциональные руководители,
  * счётчик активных функциональных подчинённых и замещения (обе стороны).
  */
@@ -313,12 +370,15 @@ const mockRepo = {
     return {
       items: mockStructureTree(),
       positions: mockDirectories.positions.length,
+      people: mockStructurePeople(),
       version: mockStructure.version,
       fingerprint: mockStructure.fingerprint,
       depth: mockStructure.depth,
       maxDepth: mockStructure.maxDepth,
     }
   },
+  /** Ссылка на выгрузку подразделений в CSV (представление «Таблица»). */
+  structureExportUrl: (params = {}) => buildCsvUrl('/structure/export', params),
   /** Назначения руководителей отдела (mock-режим). */
   async departmentLeads(deptId) {
     await delay()
@@ -1083,6 +1143,7 @@ const httpRepo = {
   deleteEmployee: (id) => http.delete(`/employees/${id}`),
   dashboard: () => http.get('/dashboard'),
   structure: () => http.get('/structure'),
+  structureExportUrl: (params = {}) => buildCsvUrl('/structure/export', params),
   releases: () => http.get('/releases'),
   setupStatus: () => http.get('/setup/status'),
   runSetup: async (payload) => {

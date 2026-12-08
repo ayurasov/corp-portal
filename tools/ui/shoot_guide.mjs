@@ -47,6 +47,27 @@ async function shot(path, name, { wait = 900, before = null } = {}) {
 await shot('/home', 'home')
 await shot('/employees', 'employees')
 await shot('/structure', 'structure')
+// Структура: оргсхема, схема «Люди» и таблица (v1.8.0, порция 4).
+// Вид задаётся глубокой ссылкой, а схему вписываем в окно, чтобы она целиком
+// поместилась на снимке.
+const fitChart = async () => {
+  const fit = page.locator('[data-testid="structure-fit"]')
+  if (await fit.count()) {
+    await fit.click()
+    await page.waitForTimeout(1200)
+  }
+}
+await shot('/structure?view=chart', 'structure-chart', { wait: 1800, before: fitChart })
+// Схема «Люди» в полном масштабе с двумя уровнями — так карточки читаются
+const compactPeople = async () => {
+  const levels = page.locator('[data-testid="structure-levels"]')
+  if (await levels.count()) {
+    await levels.selectOption('2')
+    await page.waitForTimeout(900)
+  }
+}
+await shot('/structure?view=people', 'structure-people', { wait: 1800, before: compactPeople })
+await shot('/structure?view=table', 'structure-table', { wait: 1500 })
 await shot('/documents', 'documents')
 await shot('/correspondence', 'correspondence')
 await shot('/calendar', 'calendar')
